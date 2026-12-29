@@ -44,7 +44,22 @@ function matches(pattern: string, value: string, ignoreCase: boolean): boolean {
 
 const isCompound = (command: string) => /[;&|<>`$(){}\\\n\r]/.test(command);
 
-/** "unsandboxed" is a shell command that asks to run outside the sandbox. */
+/** Extracts sub-commands from compound shell strings, including $(...) and backtick substitutions. */
+function splitCommands(command: string): string[] {
+  const out: string[] = [];
+  const collect = (s: string) => {
+    for (const part of s.split(/&&|\|\||[;|&\n\r]/)) {
+      const trimmed = part.trim().replace(/^[(\s]+|[)\s]+$/g, "");
+      if (trimmed) out.push(trimmed);
+    }
+  };
+  collect(command);
+  for (const m of command.matchAll(/\$\(([^)]+)\)|`([^`]+)`/g)) {
+    const inner = m[1] ?? m[2];
+    if (inner) collect(inner);
+  }
+  return out;
+}
 const isCommand = (req: Request) => req.action === "shell" || req.action === "unsandboxed";
 
 function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
@@ -67,6 +82,7 @@ export const isProtected = (req: Request) =>
 export class Permissions {
   mode: Mode = "build";
   private grants: Request[] = [];
+  private grantedActions = new Set<string>();
   private userRules: Rule[];
   private projectRules: Rule[];
 
@@ -76,7 +92,7 @@ export class Permissions {
   }
 
   check(req: Request): Effect {
-    const parts = isCommand(req) ? req.resource.split(/&&|\|\||[;|&\n]/).map((s) => s.trim()).filter(Boolean) : [];
+    const parts = isCommand(req) ? splitCommands(req.resource) : [];
     // Rules that deny a shell command also deny it outside the sandbox.
     const candidates = [req, ...[...parts, ...(isCommand(req) ? [req.resource] : [])].map((resource) => ({ action: "shell", resource }))];
     // Each layer can only make the result stricter, so a repo's config cannot grant itself access.
@@ -95,15 +111,22 @@ export class Permissions {
     if (isProtected(req)) return false;
     // What was fine while building may not be while planning.
     if (this.mode === "plan" && (isCommand(req) || req.action === "mcp")) return false;
+    if (this.grantedActions.has(req.action)) return true;
     return this.grants.some((g) => {
       if (g.action !== req.action) return false;
       if (g.action === "webfetch") return URL.parse(g.resource)?.origin === URL.parse(req.resource)?.origin;
-      return g.resource === req.resource || (g.action === "edit" && g.resource === "*");
+      return g.resource === req.resource;
     });
   }
 
   /** "Always" lasts for this process: all ordinary project edits, this website, or this exact command or path. */
   grant(req: Request): void {
-    this.grants.push(req.action === "edit" ? { action: "edit", resource: "*" } : req);
+    if (req.action === "edit") this.grantAll("edit");
+    else this.grants.push(req);
+  }
+
+  /** Answers yes to every question of this kind. Deny rules and protected files are not affected. */
+  grantAll(action: "edit" | "shell"): void {
+    this.grantedActions.add(action);
   }
 }

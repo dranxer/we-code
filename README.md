@@ -1,21 +1,31 @@
 # we-code
 
-A terminal AI coding agent inspired by OpenCode.
+A terminal AI coding agent inspired by OpenCode. To understand the code, read
+[How it works inside](docs/HOW-IT-WORKS.md) and the
+[System Design & Interview Guide](docs/SYSTEM-DESIGN-AND-INTERVIEWS.md).
 
-## Start
+## Install & Start
 
 Needs Node 24 or later and [ripgrep](https://github.com/BurntSushi/ripgrep).
 
-    npm install
-    npm link          # makes the `wecode` command available
+Install globally from GitHub (once pushed):
 
-Sign in to the Claude API with `ant auth login`
-(`brew install anthropics/tap/ant`), or set `ANTHROPIC_API_KEY`. Then, in any project:
+    npm install -g github:dranxer/we-code
+
+Or install locally from source:
+
+    npm install
+    npm link          # makes the `wecode` command available globally
+
+Set an API key for your provider (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, or
+`OPENROUTER_API_KEY`), or sign in to Claude via `ant auth login` (`brew install anthropics/tap/ant`).
+Then, in any project:
 
     wecode                          # interactive
     wecode --plan                   # plan only, no edits
     wecode -c                       # resume the last session here
     wecode -p "explain this repo"   # one task, answer on stdout
+    wecode --allow-edits --allow-shell -p "fix the failing test"   # unattended, sandboxed
 
 Type `@` to add a file, `/` for commands, tab to switch between build and plan, esc to
 interrupt. `/sessions` and `/model` open pickers. `/undo` covers file edits, not shell commands.
@@ -50,7 +60,8 @@ make permissions stricter.
 ### Other models
 
 Names with a slash choose another provider: `--model ollama/<name>` (local),
-`openai/<name>` (`OPENAI_API_KEY`) or `openrouter/<name>` (`OPENROUTER_API_KEY`). Any service with
+`openai/<name>` (`OPENAI_API_KEY`), `gemini/<name>` (`GEMINI_API_KEY`) or
+`openrouter/<name>` (`OPENROUTER_API_KEY`). Any service with
 an OpenAI-style chat completions API can be added in your own config:
 
     { "providers": { "work": { "baseURL": "https://llm.example.com/v1", "apiKeyEnv": "WORK_LLM_KEY" } } }
@@ -96,3 +107,7 @@ It asks before starting one. TypeScript 7 in the project works as is; `typescrip
 
     npm test
     npm run typecheck
+    npm start                        # run from source, without building
+    npm run build                    # after changes, to update the linked `wecode` command
+    npm run eval -- --verify         # check the eval tasks, free
+    npm run eval -- --model ID       # score a model on them, uses API credits

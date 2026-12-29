@@ -29,6 +29,26 @@ type ToolResult = Anthropic.Beta.Messages.BetaToolResultBlockParam;
 
 const MAX_STEPS = 100;
 const MAX_PARALLEL = 4;
+const DOOM_LOOP_LIMIT = 3;
+
+/** Deterministic key for detecting repeated identical tool calls. */
+function callSignature(name: string, input: unknown): string {
+  const canonical = (v: unknown): unknown =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]))
+      : Array.isArray(v) ? v.map(canonical) : v;
+  return `${name}:${JSON.stringify(canonical(input))}`;
+}
+
+/** Abort-aware delay for retry backoff. */
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 const toSpec = (t: Tool): ToolSpec => {
   const { $schema: _, ...schema } = t.jsonSchema ?? z.toJSONSchema(t.schema);
@@ -76,6 +96,8 @@ export class Agent {
   private isHelper: boolean;
   private announcedMode: Mode | undefined;
   private notes: string[] = [];
+  private lastCallSig: string | undefined;
+  private repeatCount = 0;
 
   constructor(o: AgentOptions, helper?: { tools: string[]; gate: Gate }) {
     this.o = o;
@@ -94,6 +116,8 @@ export class Agent {
     this.session = session;
     this.announcedMode = undefined;
     this.notes = [];
+    this.lastCallSig = undefined;
+    this.repeatCount = 0;
     this.o.ctx.forget();
   }
 
@@ -105,6 +129,8 @@ export class Agent {
   /** Runs one user turn. Returns true if the model finished it. `title` names a new session. */
   async send(prompt: string, signal: AbortSignal, title = prompt): Promise<boolean> {
     if (!this.isHelper) this.o.ctx.beginTurn();
+    this.lastCallSig = undefined;
+    this.repeatCount = 0;
     const { mode } = this.permissions;
     if (mode !== this.announcedMode) this.notes.push(modeNote(mode));
     this.announcedMode = mode;
@@ -164,6 +190,7 @@ export class Agent {
       } catch (e) {
         if (!(e instanceof BrokenReplyError) || attempt >= 2) throw e;
         this.ui.notice("The reply broke off. Trying again.");
+        await delay(500 * (attempt + 1), signal);
       }
     }
   }
@@ -194,6 +221,17 @@ export class Agent {
       if (!tool) throw new Error(`Unknown tool: ${call.name}`);
       const input = tool.schema.safeParse(tool.jsonSchema ? call.input : withoutNulls(call.input));
       if (!input.success) throw new Error(`Invalid input: ${z.prettifyError(input.error)}`);
+
+      const sig = callSignature(call.name, input.data);
+      if (sig === this.lastCallSig) {
+        this.repeatCount++;
+        if (this.repeatCount >= DOOM_LOOP_LIMIT) {
+          throw new Error(`Stopped repeating the exact same "${call.name}" call (${this.repeatCount} times in a row). Try a different approach or ask the user for help.`);
+        }
+      } else {
+        this.lastCallSig = sig;
+        this.repeatCount = 1;
+      }
 
       const plan = await tool.prepare(input.data, this.o.ctx);
       label = plan.label;

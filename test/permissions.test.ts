@@ -60,3 +60,19 @@ test("helper agent files are protected", () => {
   p.grant(edit("a.ts"));
   assert.equal(p.check(edit(".wecode/agents/x.md")), "ask");
 });
+
+test("allowing all shell commands keeps deny rules, plan mode and the sandbox question", () => {
+  const p = new Permissions([{ action: "shell", resource: "git push*", effect: "deny" }]);
+  p.grantAll("shell");
+  assert.equal(p.check(shell("npm test && ls")), "allow");
+  assert.equal(p.check(shell("ls; git push")), "deny");
+  assert.equal(p.check({ action: "unsandboxed", resource: "npm test" }), "ask");
+  p.mode = "plan";
+  assert.equal(p.check(shell("npm test")), "ask");
+});
+
+test("approving the command * does not approve everything", () => {
+  const p = new Permissions();
+  p.grant(shell("*"));
+  assert.equal(p.check(shell("curl x")), "ask");
+});

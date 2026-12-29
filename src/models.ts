@@ -7,6 +7,7 @@ export interface ProviderConfig { baseURL?: string | undefined; apiKeyEnv?: stri
 
 const BUILT_IN: Record<string, ProviderConfig> = {
   openai: { apiKeyEnv: "OPENAI_API_KEY" },
+  gemini: { baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/", apiKeyEnv: "GEMINI_API_KEY" },
   openrouter: { baseURL: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY" },
   ollama: { baseURL: "http://localhost:11434/v1" },
 };

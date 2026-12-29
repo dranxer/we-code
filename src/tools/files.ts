@@ -8,6 +8,7 @@ export const numberLines = (lines: string[], first = 1) => lines.map((l, i) => `
 
 export const readTool = defineTool({
   name: "read",
+  parallel: true,
   description: `Read a text file. Returns numbered lines, up to ${MAX_LINES} at a time; use offset to continue. The "N| " prefix is not part of the file.`,
   schema: z.object({
     path: z.string().describe("Path relative to the project, or absolute"),

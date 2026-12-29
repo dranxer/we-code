@@ -140,9 +140,10 @@ test("the sandbox limits writes, secrets and network", async (t) => {
   assert.equal((await sh("echo x > /tmp/wecode-sandbox-test && rm /tmp/wecode-sandbox-test")).code, 0);
   for (const c of [
     `echo x > ${home}/outside`, `ln -s ${home} link && echo x > link/outside`, "echo x > .git/config", "echo x > .git/hooks/pre-commit",
-    "echo x > wecode.json", "mv .git old", `cat ${home}/.ssh/id | grep PRIVATE`,
+    "echo x > wecode.json", "mv .git old", "rm -rf .git/config", `cat ${home}/.ssh/id | grep PRIVATE`,
     "curl -sS -m 5 https://example.com || wget -T 5 -qO- https://example.com",
   ]) assert.notEqual((await sh(c)).code, 0, c);
+  assert.equal((await sh("echo x > .git/index && cat .git/config")).output, "original");
   assert.equal(existsSync(path.join(home, "outside")), false);
   assert.equal(await createSandbox(ws, { enabled: false }, home), undefined);
 

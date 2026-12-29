@@ -1,5 +1,6 @@
 import { structuredPatch } from "diff";
 import type { Answer, UI, Usage } from "../agent.ts";
+import { estimateCost } from "../cost.ts";
 import type { Mode } from "../permissions.ts";
 import { clean } from "../text.ts";
 
@@ -11,6 +12,10 @@ type Body =
 /** One finished piece of history. It is printed once and never changes. */
 export type Item = Body & { id: number };
 
+export interface Totals extends Usage {
+  cost: number | undefined;
+  helpers: Usage;
+}
 export interface Choice { label: string; value: string; hint?: string }
 export interface State {
   items: Item[];
@@ -22,8 +27,11 @@ export interface State {
   mode: Mode;
   model: string;
   context: Usage | undefined;
+  totals: Totals;
   files: string[];
 }
+
+export const EMPTY_TOTALS = (): Totals => ({ input: 0, cached: 0, output: 0, cost: undefined, helpers: { input: 0, cached: 0, output: 0 } });
 
 export function diffLines(before: string, after: string): DiffLine[] {
   const patch = structuredPatch("", "", before, after, "", "", { context: 3 });
@@ -41,7 +49,7 @@ export class Store {
   readonly ui: UI;
 
   constructor(model: string, mode: Mode) {
-    this.state = { items: [], live: undefined, ask: undefined, picker: undefined, busySince: undefined, mode, model, context: undefined, files: [] };
+    this.state = { items: [], live: undefined, ask: undefined, picker: undefined, busySince: undefined, mode, model, context: undefined, totals: EMPTY_TOTALS(), files: [] };
     this.ui = {
       delta: ({ type, text }) => {
         if (this.state.live && this.state.live.type !== type) this.flush();
@@ -63,7 +71,18 @@ export class Store {
       },
       notice: (text) => this.push({ kind: "notice", text: clean(text) }),
       usage: (u, agent) => {
-        if (!agent) this.set({ context: u });
+        const prev = this.state.totals;
+        const deltaCost = estimateCost(this.state.model, u);
+        const totals: Totals = {
+          input: prev.input + u.input,
+          cached: prev.cached + u.cached,
+          output: prev.output + u.output,
+          cost: deltaCost !== undefined ? (prev.cost ?? 0) + deltaCost : prev.cost,
+          helpers: agent
+            ? { input: prev.helpers.input + u.input, cached: prev.helpers.cached + u.cached, output: prev.helpers.output + u.output }
+            : prev.helpers,
+        };
+        this.set(agent ? { totals } : { context: u, totals });
       },
       approve: (req, preview, canAlways, signal) =>
         new Promise((resolve, reject) => {
@@ -97,6 +116,10 @@ export class Store {
   push(item: Body): void {
     if (item.kind !== "text" && item.kind !== "thinking") this.flush();
     this.set({ items: [...this.state.items, { ...item, id: this.nextId++ }] });
+  }
+
+  clear(): void {
+    this.set({ items: [], live: undefined });
   }
 
   /** Moves the unfinished streamed line to history. */

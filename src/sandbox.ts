@@ -51,9 +51,12 @@ function macSandbox({ writable, readOnly, secret }: Paths, workspace: string, ne
   return { name: "macOS sandbox", wrap: (command) => ["/usr/bin/sandbox-exec", ["-p", profile, ...params, "/bin/bash", "-c", command]] };
 }
 
-async function linuxSandbox({ writable, readOnly, secret }: Paths, network: boolean): Promise<Sandbox> {
+async function linuxSandbox({ writable, readOnly, secret }: Paths, workspace: string, network: boolean): Promise<Sandbox> {
   const args = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   for (const p of writable) if (await kind(p)) args.push("--bind", p, p);
+  // A mount point cannot be renamed, so .git cannot be moved away and rebuilt with other hooks.
+  const git = path.join(workspace, ".git");
+  if (await kind(git)) args.push("--bind", git, git);
   for (const p of readOnly) if (await kind(p)) args.push("--ro-bind", p, p);
   for (const p of secret) {
     const k = await kind(p);
@@ -72,7 +75,7 @@ export async function createSandbox(workspace: string, config: SandboxConfig = {
   await mkdir(path.join(home, ".npm"), { recursive: true }).catch(() => {});
   const paths = await findPaths(workspace, config, home);
   const sandbox =
-    process.platform === "darwin" ? macSandbox(paths, workspace, network) : process.platform === "linux" ? await linuxSandbox(paths, network) : undefined;
+    process.platform === "darwin" ? macSandbox(paths, workspace, network) : process.platform === "linux" ? await linuxSandbox(paths, workspace, network) : undefined;
   if (!sandbox) return undefined;
   const [file, args] = sandbox.wrap("true");
   const works = await run(file, args, { cwd: workspace, timeoutMs: 5000 }).then((r) => r.code === 0, () => false);
