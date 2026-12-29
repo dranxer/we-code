@@ -34,7 +34,7 @@
   "scripts": {
     "start": "node src/cli.ts",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
-    "prepare": "npm run build",
+    "prepare": "node -e \"import('node:fs').then(({existsSync})=>existsSync('node_modules/.bin/tsc')&&import('node:child_process').then(({execSync})=>execSync('npm run build',{stdio:'inherit'})))\"",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc",
     "eval": "node evals/run.ts"
