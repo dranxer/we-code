@@ -8,9 +8,9 @@ A terminal AI coding agent inspired by OpenCode. To understand the code, read
 
 Needs Node 24 or later and [ripgrep](https://github.com/BurntSushi/ripgrep).
 
-Install globally from GitHub (once pushed):
+Install globally from GitHub (once the repo is public):
 
-    npm install -g github:dranxer/we-code
+    npm install -g https://github.com/dranxer/we-code/archive/refs/heads/main.tar.gz
 
 Or install locally from source:
 
