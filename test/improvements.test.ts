@@ -115,3 +115,19 @@ test("built-in gemini provider hides GEMINI_API_KEY from shell commands and has 
   assert.deepEqual(priceFor("gemini/gemini-2.5-flash"), { input: 0.3, cacheRead: 0.075, output: 2.5 });
   assert.deepEqual(priceFor("gemini/gemini-2.5-pro"), { input: 1.25, cacheRead: 0.31, output: 10 });
 });
+
+test("toChat preserves Gemini thought_signature extra_content on tool calls", () => {
+  const sig = { google: { thought_signature: "EpoECpcEARFNMg==" } };
+  const messages = toChat("sys", [
+    {
+      role: "assistant",
+      content: [{ type: "tool_use", id: "c1", name: "grep", input: { pattern: "we-code" }, extra_content: sig } as never],
+    },
+    {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "c1", content: "README.md:1:# we-code" }],
+    },
+  ]);
+  const assistant = messages[1] as { tool_calls?: Array<{ extra_content?: unknown }> };
+  assert.deepEqual(assistant.tool_calls?.[0]?.extra_content, sig);
+});

@@ -46,7 +46,7 @@ test("a chat completions stream becomes a reply, and the key stays with its prov
     const send = (delta: object, finish_reason: string | null = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     send({ reasoning: "hm" });
     send({ content: "let me look" });
-    send({ tool_calls: [{ index: 0, id: "c.1", function: { name: "read", arguments: args.slice(0, 5) } }] });
+    send({ tool_calls: [{ index: 0, id: "c.1", function: { name: "read", arguments: args.slice(0, 5) }, extra_content: { google: { thought_signature: "sig123" } } }] });
     send({ tool_calls: [{ index: 0, function: { arguments: args.slice(5) } }] });
     send({}, "stop");
     res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 4 } } })}\n\n`);
@@ -61,7 +61,7 @@ test("a chat completions stream becomes a reply, and the key stays with its prov
     assert.equal(seen[0]!.auth, "Bearer k1");
     assert.equal(seen[0]!.body.model, "org/some-model");
     assert.equal(reply.stop_reason, "tool_use");
-    assert.deepEqual(reply.content, [{ type: "text", text: "let me look" }, { type: "tool_use", id: "c_1", name: "read", input: { path: "a.txt" } }]);
+    assert.deepEqual(reply.content, [{ type: "text", text: "let me look" }, { type: "tool_use", id: "c_1", name: "read", input: { path: "a.txt" }, extra_content: { google: { thought_signature: "sig123" } } }]);
     assert.deepEqual(reply.usage, { input_tokens: 6, cache_read_input_tokens: 4, output_tokens: 3 });
     assert.deepEqual(deltas.map((d) => d.type), ["thinking", "text"]);
     assert.equal(childEnv().MY_KEY, undefined);

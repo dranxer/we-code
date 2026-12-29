@@ -7,7 +7,17 @@ export function toChat(system, messages) {
         const blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? []);
         const text = blocks.flatMap((b) => (b.type === "text" ? b.text : b.type === "compaction" ? (b.content ?? []) : [])).join("\n\n");
         if (m.role === "assistant") {
-            const calls = blocks.flatMap((b) => (b.type === "tool_use" ? { id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input) } } : []));
+            const calls = blocks.flatMap((b) => {
+                if (b.type !== "tool_use")
+                    return [];
+                const extra = b.extra_content;
+                return [{
+                        id: b.id,
+                        type: "function",
+                        function: { name: b.name, arguments: JSON.stringify(b.input) },
+                        ...(extra !== undefined ? { extra_content: extra } : {}),
+                    }];
+            });
             if (text || calls.length)
                 out.push({ role: "assistant", content: text || null, ...(calls.length && { tool_calls: calls }) });
         }
@@ -73,6 +83,9 @@ export class OpenAIProvider {
                     call.id ||= part.id ?? "";
                     call.name += part.function?.name ?? "";
                     call.args += part.function?.arguments ?? "";
+                    const extra = part.extra_content;
+                    if (extra !== undefined)
+                        call.extra = extra;
                     calls.set(part.index, call);
                 }
             }
@@ -97,7 +110,13 @@ export class OpenAIProvider {
                 if (!cutOff)
                     throw new BrokenReplyError("A tool call was not valid JSON.", { cause: e });
             }
-            return { type: "tool_use", id: c.id.replace(/[^\w-]/g, "_") || `call_${Date.now()}_${i}`, name: c.name, input };
+            return {
+                type: "tool_use",
+                id: c.id.replace(/[^\w-]/g, "_") || `call_${Date.now()}_${i}`,
+                name: c.name,
+                input,
+                ...(c.extra !== undefined ? { extra_content: c.extra } : {}),
+            };
         });
         const cached = usage?.prompt_tokens_details?.cached_tokens ?? 0;
         return {

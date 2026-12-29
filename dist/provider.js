@@ -33,12 +33,25 @@ export class AnthropicProvider {
             betas.push("compact-2026-01-12");
         if (fallback)
             betas.push("server-side-fallback-2026-07-01");
+        // Strip vendor-specific fields (like Gemini's extra_content) if a session switched providers.
+        const messages = req.messages.map((m) => m.role === "assistant" && Array.isArray(m.content)
+            ? {
+                ...m,
+                content: m.content.map((b) => {
+                    if (b.type === "tool_use" && "extra_content" in b) {
+                        const { extra_content: _, ...rest } = b;
+                        return rest;
+                    }
+                    return b;
+                }),
+            }
+            : m);
         const stream = this.client.beta.messages.stream({
             model: req.model,
             max_tokens: 64_000,
             cache_control: { type: "ephemeral" },
             system: req.system,
-            messages: req.messages,
+            messages,
             tools: req.tools,
             ...(betas.length ? { betas } : {}),
             ...(modern && {

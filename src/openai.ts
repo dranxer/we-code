@@ -10,7 +10,16 @@ export function toChat(system: string, messages: Message[]): ChatMessage[] {
     const blocks = typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : (m.content ?? []);
     const text = blocks.flatMap((b) => (b.type === "text" ? b.text : b.type === "compaction" ? (b.content ?? []) : [])).join("\n\n");
     if (m.role === "assistant") {
-      const calls = blocks.flatMap((b) => (b.type === "tool_use" ? { id: b.id, type: "function" as const, function: { name: b.name, arguments: JSON.stringify(b.input) } } : []));
+      const calls = blocks.flatMap((b) => {
+        if (b.type !== "tool_use") return [];
+        const extra = (b as { extra_content?: unknown }).extra_content;
+        return [{
+          id: b.id,
+          type: "function" as const,
+          function: { name: b.name, arguments: JSON.stringify(b.input) },
+          ...(extra !== undefined ? { extra_content: extra } : {}),
+        }];
+      });
       if (text || calls.length) out.push({ role: "assistant", content: text || null, ...(calls.length && { tool_calls: calls }) });
     } else {
       for (const b of blocks) {
@@ -57,7 +66,7 @@ export class OpenAIProvider implements Provider {
     let text = "";
     let finish: string | undefined;
     let usage: OpenAI.CompletionUsage | null | undefined;
-    const calls = new Map<number, { id: string; name: string; args: string }>();
+    const calls = new Map<number, { id: string; name: string; args: string; extra?: unknown }>();
     try {
       for await (const chunk of stream) {
         usage = chunk.usage ?? usage;
@@ -76,6 +85,8 @@ export class OpenAIProvider implements Provider {
           call.id ||= part.id ?? "";
           call.name += part.function?.name ?? "";
           call.args += part.function?.arguments ?? "";
+          const extra = (part as { extra_content?: unknown }).extra_content;
+          if (extra !== undefined) call.extra = extra;
           calls.set(part.index, call);
         }
       }
@@ -95,7 +106,13 @@ export class OpenAIProvider implements Provider {
       } catch (e) {
         if (!cutOff) throw new BrokenReplyError("A tool call was not valid JSON.", { cause: e });
       }
-      return { type: "tool_use", id: c.id.replace(/[^\w-]/g, "_") || `call_${Date.now()}_${i}`, name: c.name, input };
+      return {
+        type: "tool_use",
+        id: c.id.replace(/[^\w-]/g, "_") || `call_${Date.now()}_${i}`,
+        name: c.name,
+        input,
+        ...(c.extra !== undefined ? { extra_content: c.extra } : {}),
+      };
     });
     const cached = usage?.prompt_tokens_details?.cached_tokens ?? 0;
     return {
