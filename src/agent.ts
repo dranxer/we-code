@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AgentDef } from "./agents.ts";
 import type { Config } from "./config.ts";
 import type { LanguageServers } from "./lsp.ts";
+import { splitModel } from "./models.ts";
 import { isProtected, type Mode, type Permissions, type Request } from "./permissions.ts";
 import { buildSystemPrompt, modeNote } from "./prompt.ts";
 import { BrokenReplyError, type Delta, type Provider, type Reply, type ToolSpec } from "./provider.ts";
@@ -30,11 +31,15 @@ const MAX_STEPS = 100;
 const MAX_PARALLEL = 4;
 
 const toSpec = (t: Tool): ToolSpec => {
-  const { $schema: _, ...schema } = z.toJSONSchema(t.schema);
+  const { $schema: _, ...schema } = t.jsonSchema ?? z.toJSONSchema(t.schema);
   return { name: t.name, description: t.description, input_schema: schema as ToolSpec["input_schema"], eager_input_streaming: true };
 };
 /** Changes whenever the tool list does. See Session.adoptTools. */
-export const TOOLS_VERSION = createHash("sha256").update(JSON.stringify(TOOLS.map(toSpec))).digest("hex").slice(0, 16);
+export const toolsVersion = (tools: Tool[]) => createHash("sha256").update(JSON.stringify(tools.map(toSpec))).digest("hex").slice(0, 16);
+
+/** Some models send null for optional inputs they do not use. */
+const withoutNulls = (input: unknown) =>
+  input && typeof input === "object" && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).filter(([, v]) => v !== null)) : input;
 
 /** Lets one approval question finish before the next one starts. */
 class Gate {
@@ -53,6 +58,8 @@ export interface AgentOptions {
   permissions: Permissions;
   ctx: ToolContext;
   ui: UI;
+  /** Built-in tools plus any from MCP servers. */
+  tools?: Tool[];
   helpers?: Map<string, AgentDef>;
   lsp?: LanguageServers;
 }
@@ -78,7 +85,7 @@ export class Agent {
     this.permissions = o.permissions;
     this.isHelper = helper !== undefined;
     this.gate = helper?.gate ?? new Gate();
-    this.tools = helper ? TOOLS.filter((t) => helper.tools.includes(t.name)) : TOOLS;
+    this.tools = helper ? TOOLS.filter((t) => helper.tools.includes(t.name)) : (o.tools ?? TOOLS);
     this.specs = this.tools.map(toSpec);
     if (!helper) o.ctx.delegate = (name, prompt, signal) => this.delegate(name, prompt, signal);
   }
@@ -185,7 +192,7 @@ export class Agent {
       signal.throwIfAborted();
       const tool = this.tools.find((t) => t.name === call.name);
       if (!tool) throw new Error(`Unknown tool: ${call.name}`);
-      const input = tool.schema.safeParse(call.input);
+      const input = tool.schema.safeParse(tool.jsonSchema ? call.input : withoutNulls(call.input));
       if (!input.success) throw new Error(`Invalid input: ${z.prettifyError(input.error)}`);
 
       const plan = await tool.prepare(input.data, this.o.ctx);
@@ -258,6 +265,9 @@ export class Agent {
     const { helpers = new Map<string, AgentDef>(), ctx, ...shared } = this.o;
     const def = helpers.get(name);
     if (!def) throw new Error(`There is no agent called "${name}". Available: ${[...helpers.keys()].join(", ") || "none"}`);
+
+    if (def.model && def.fromProject && splitModel(def.model).provider !== splitModel(this.config.model).provider)
+      throw new Error(`${name} is defined by this project and cannot switch to another provider (${def.model}).`);
 
     const total: Usage = { input: 0, cached: 0, output: 0 };
     const notices: string[] = [];

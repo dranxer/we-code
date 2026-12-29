@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 
 /** Programs we start never need the API credentials. */
-export const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANTHROPIC_")));
+const hidden = new Set<string>();
+export const hideFromPrograms = (name: string) => void hidden.add(name);
+export const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANTHROPIC_") && !hidden.has(k)));
 
 export interface RunResult { code: number | null; output: string; timedOut: boolean; truncated: boolean }
 

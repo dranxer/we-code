@@ -26,7 +26,13 @@ const DEFAULTS: Rule[] = [
   ...READ_ONLY_SHELL,
 ];
 
-const PLAN: Rule[] = [rule("edit", "*", "deny"), rule("shell", "*", "ask"), ...READ_ONLY_SHELL];
+const PLAN: Rule[] = [
+  rule("edit", "*", "deny"),
+  rule("mcp", "*", "ask"),
+  rule("unsandboxed", "*", "ask"),
+  rule("shell", "*", "ask"),
+  ...READ_ONLY_SHELL,
+];
 
 const RANK: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
 
@@ -38,8 +44,11 @@ function matches(pattern: string, value: string, ignoreCase: boolean): boolean {
 
 const isCompound = (command: string) => /[;&|<>`$(){}\\\n\r]/.test(command);
 
+/** "unsandboxed" is a shell command that asks to run outside the sandbox. */
+const isCommand = (req: Request) => req.action === "shell" || req.action === "unsandboxed";
+
 function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
-  const shell = req.action === "shell";
+  const shell = isCommand(req);
   let effect = fallback;
   for (const r of rules) {
     if (!matches(r.action, req.action, false)) continue;
@@ -53,7 +62,7 @@ function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
 
 /** Files that control secrets, git hooks, helper agents or this tool's own rules. */
 export const isProtected = (req: Request) =>
-  !["shell", "webfetch"].includes(req.action) && /(^|\/)(\.(git|wecode)(\/|$)|\.env($|\.)|wecode\.json$)/i.test(req.resource);
+  !["shell", "unsandboxed", "webfetch"].includes(req.action) && /(^|\/)(\.(git|wecode)(\/|$)|\.env($|\.)|wecode\.json$)/i.test(req.resource);
 
 export class Permissions {
   mode: Mode = "build";
@@ -67,8 +76,9 @@ export class Permissions {
   }
 
   check(req: Request): Effect {
-    const parts = req.action === "shell" ? req.resource.split(/&&|\|\||[;|&\n]/).map((s) => s.trim()).filter(Boolean) : [];
-    const candidates = [req, ...parts.map((resource) => ({ action: "shell", resource }))];
+    const parts = isCommand(req) ? req.resource.split(/&&|\|\||[;|&\n]/).map((s) => s.trim()).filter(Boolean) : [];
+    // Rules that deny a shell command also deny it outside the sandbox.
+    const candidates = [req, ...[...parts, ...(isCommand(req) ? [req.resource] : [])].map((resource) => ({ action: "shell", resource }))];
     // Each layer can only make the result stricter, so a repo's config cannot grant itself access.
     const layers = (r: Request): Effect[] => [
       evaluate([...DEFAULTS, ...this.userRules], r, "ask"),
@@ -83,6 +93,8 @@ export class Permissions {
 
   private isGranted(req: Request): boolean {
     if (isProtected(req)) return false;
+    // What was fine while building may not be while planning.
+    if (this.mode === "plan" && (isCommand(req) || req.action === "mcp")) return false;
     return this.grants.some((g) => {
       if (g.action !== req.action) return false;
       if (g.action === "webfetch") return URL.parse(g.resource)?.origin === URL.parse(req.resource)?.origin;
