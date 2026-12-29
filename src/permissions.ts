@@ -1,0 +1,91 @@
+import { z } from "zod";
+
+export const RuleSchema = z.object({
+  action: z.string(),
+  resource: z.string(),
+  effect: z.enum(["allow", "ask", "deny"]),
+});
+export type Rule = z.infer<typeof RuleSchema>;
+export type Effect = Rule["effect"];
+export type Mode = "build" | "plan";
+export interface Request { action: string; resource: string }
+
+const rule = (action: string, resource: string, effect: Effect): Rule => ({ action, resource, effect });
+
+const READ_ONLY_SHELL = ["pwd", "ls", "ls *", "git status", "git diff", "git log"].map((c) => rule("shell", c, "allow"));
+
+const DEFAULTS: Rule[] = [
+  rule("*", "*", "ask"),
+  rule("read", "*", "allow"),
+  rule("glob", "*", "allow"),
+  rule("grep", "*", "allow"),
+  ...[".env", "*/.env", ".env.*", "*/.env.*"].map((p) => rule("read", p, "ask")),
+  rule("read", "*.env.example", "allow"),
+  ...READ_ONLY_SHELL,
+];
+
+const PLAN: Rule[] = [rule("edit", "*", "deny"), rule("shell", "*", "ask"), ...READ_ONLY_SHELL];
+
+const RANK: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
+
+/** `*` matches anything, including `/`. File systems are often case-insensitive, so paths are too. */
+function matches(pattern: string, value: string, ignoreCase: boolean): boolean {
+  const source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${source}$`, ignoreCase ? "is" : "s").test(value);
+}
+
+const isCompound = (command: string) => /[;&|<>`$(){}\\\n\r]/.test(command);
+
+function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
+  const shell = req.action === "shell";
+  let effect = fallback;
+  for (const r of rules) {
+    if (!matches(r.action, req.action, false)) continue;
+    if (!matches(r.resource, req.resource, !shell)) continue;
+    // `git status*` must not approve `git status; rm -rf .`
+    const partialAllow = shell && r.effect === "allow" && r.resource !== "*" && isCompound(req.resource);
+    effect = partialAllow ? "ask" : r.effect;
+  }
+  return effect;
+}
+
+/** Files that control secrets, git hooks or this tool's own rules. */
+export const isProtected = (req: Request) =>
+  req.action !== "shell" && /(^|\/)(\.git(\/|$)|\.env($|\.)|wecode\.json$)/i.test(req.resource);
+
+export class Permissions {
+  mode: Mode = "build";
+  private grants: Request[] = [];
+  private userRules: Rule[];
+  private projectRules: Rule[];
+
+  constructor(userRules: Rule[] = [], projectRules: Rule[] = []) {
+    this.userRules = userRules;
+    this.projectRules = projectRules;
+  }
+
+  check(req: Request): Effect {
+    const parts = req.action === "shell" ? req.resource.split(/&&|\|\||[;|&\n]/).map((s) => s.trim()).filter(Boolean) : [];
+    const candidates = [req, ...parts.map((resource) => ({ action: "shell", resource }))];
+    // Each layer can only make the result stricter, so a repo's config cannot grant itself access.
+    const layers = (r: Request): Effect[] => [
+      evaluate([...DEFAULTS, ...this.userRules], r, "ask"),
+      evaluate(this.projectRules, r, "allow"),
+      this.mode === "plan" ? evaluate(PLAN, r, "allow") : "allow",
+    ];
+    if (candidates.some((c) => layers(c).includes("deny"))) return "deny";
+    const effect = layers(req).reduce((a, b) => (RANK[b] > RANK[a] ? b : a));
+    if (effect === "ask" && this.isGranted(req)) return "allow";
+    return effect;
+  }
+
+  private isGranted(req: Request): boolean {
+    if (isProtected(req)) return false;
+    return this.grants.some((g) => g.action === req.action && (g.resource === req.resource || (g.action === "edit" && g.resource === "*")));
+  }
+
+  /** "Always" lasts for this process: all ordinary project edits, or this exact command or path. */
+  grant(req: Request): void {
+    this.grants.push(req.action === "edit" ? { action: "edit", resource: "*" } : req);
+  }
+}

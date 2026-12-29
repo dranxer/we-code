@@ -1,0 +1,26 @@
+{
+  "name": "we-code",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A terminal AI coding agent inspired by OpenCode",
+  "type": "module",
+  "bin": {
+    "wecode": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
