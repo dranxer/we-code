@@ -18,6 +18,7 @@ export type Delta = { type: "text" | "thinking"; text: string };
 /** History uses Claude's message format. An adapter for another vendor converts here. */
 export interface Provider {
   stream(req: ModelRequest, onDelta: (d: Delta) => void): Promise<Reply>;
+  listModels(): Promise<string[]>;
 }
 
 const FALLBACK_MODELS = /^claude-((fable|mythos)-5-[12]|fable-5|opus-5(-[56])?|sonnet-5-[56])$/;
@@ -40,6 +41,12 @@ export class AnthropicProvider implements Provider {
   private client: Anthropic;
   constructor(client = new Anthropic()) {
     this.client = client;
+  }
+
+  async listModels(): Promise<string[]> {
+    const ids: string[] = [];
+    for await (const m of this.client.models.list()) ids.push(m.id);
+    return ids;
   }
 
   async stream(req: ModelRequest, onDelta: (d: Delta) => void): Promise<Reply> {

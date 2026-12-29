@@ -17,7 +17,7 @@ export const calls = (...list: Call[]): Partial<Reply> => ({
 });
 export const done: Partial<Reply> = { stop_reason: "end_turn", content: [{ type: "text", text: "ok", citations: null }] };
 
-export async function setup(replies: Partial<Reply>[], o: { answer?: Answer; rules?: Rule[]; provider?: Provider; lsp?: boolean } = {}) {
+export async function setup(replies: Partial<Reply>[], o: { answer?: Answer; rules?: Rule[]; provider?: Pick<Provider, "stream">; lsp?: boolean } = {}) {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "wecode-")));
   const permissions = new Permissions(o.rules);
   const ctx = new ToolContext(base, (resource) => permissions.check({ action: "read", resource }) === "allow");
@@ -29,14 +29,13 @@ export async function setup(replies: Partial<Reply>[], o: { answer?: Answer; rul
     notice: (t) => void notices.push(t),
     approve: async (r) => (asked.push(`${r.action} ${r.resource}`), o.answer ?? "once"),
   };
-  const provider: Provider = o.provider ?? {
-    async stream(req) {
-      requests.push(structuredClone({ ...req, signal: undefined }) as unknown as ModelRequest);
-      const next = replies.shift();
-      if (!next) throw new Error("no more replies");
-      return { usage: {}, ...next } as Reply;
-    },
+  const scripted = async (req: ModelRequest) => {
+    requests.push(structuredClone({ ...req, signal: undefined }) as unknown as ModelRequest);
+    const next = replies.shift();
+    if (!next) throw new Error("no more replies");
+    return { usage: {}, ...next } as Reply;
   };
+  const provider: Provider = { listModels: async () => [], stream: o.provider?.stream.bind(o.provider) ?? scripted };
   const home = path.join(base, ".home");
   const session = Session.create(base, "sys", home);
   const lsp = new LanguageServers(base);

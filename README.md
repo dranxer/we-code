@@ -17,7 +17,8 @@ Sign in to the Claude API with `ant auth login`
     wecode -c                       # resume the last session here
     wecode -p "explain this repo"   # one task, answer on stdout
 
-Type `/help` in a session for commands. `/undo` covers file edits, not shell commands.
+Type `@` to add a file, `/` for commands, tab to switch between build and plan, esc to
+interrupt. `/sessions` and `/model` open pickers. `/undo` covers file edits, not shell commands.
 Approved shell commands run with your full user rights; there is no sandbox yet.
 
 ## Configure

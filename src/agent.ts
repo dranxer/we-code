@@ -9,13 +9,13 @@ import { buildSystemPrompt, modeNote } from "./prompt.ts";
 import { BrokenReplyError, type Delta, type Provider, type Reply, type ToolSpec } from "./provider.ts";
 import { Session } from "./session.ts";
 import { TOOLS } from "./tools/index.ts";
-import type { Plan, Tool, ToolContext } from "./tools/tool.ts";
+import type { Diff, Plan, Tool, ToolContext } from "./tools/tool.ts";
 
 export type Answer = "once" | "always" | "no";
 export interface Usage { input: number; cached: number; output: number }
 export interface UI {
   delta(d: Delta): void;
-  tool(name: string, summary: string): void;
+  tool(name: string, summary: string, diff?: Diff): void;
   /** `label` says whose result this is when several tools run at once. */
   toolResult(name: string, text: string, isError: boolean, label?: string): void;
   notice(text: string): void;
@@ -87,6 +87,7 @@ export class Agent {
     this.session = session;
     this.announcedMode = undefined;
     this.notes = [];
+    this.o.ctx.forget();
   }
 
   /** Something the model should learn with the next user message. */
@@ -94,14 +95,15 @@ export class Agent {
     this.notes.push(text);
   }
 
-  /** Runs one user turn. Returns true if the model finished it. */
-  async send(prompt: string, signal: AbortSignal): Promise<boolean> {
+  /** Runs one user turn. Returns true if the model finished it. `title` names a new session. */
+  async send(prompt: string, signal: AbortSignal, title = prompt): Promise<boolean> {
     if (!this.isHelper) this.o.ctx.beginTurn();
     const { mode } = this.permissions;
     if (mode !== this.announcedMode) this.notes.push(modeNote(mode));
     this.announcedMode = mode;
     const text = [...this.notes, prompt].join("\n\n");
     this.notes = [];
+    this.session.data.title ??= title.replace(/\s+/g, " ").slice(0, 80);
     await this.session.append({ role: "user", content: [{ type: "text", text }] });
 
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -188,7 +190,7 @@ export class Agent {
 
       const plan = await tool.prepare(input.data, this.o.ctx);
       label = plan.label;
-      this.ui.tool(tool.name, plan.preview.split("\n")[0]!);
+      this.ui.tool(tool.name, plan.preview.split("\n")[0]!, plan.diff);
       await this.authorize(plan, signal);
       const output = await plan.run(signal);
       return this.result(call, output + (await this.errorsAfterEdit(plan, signal)), false, label);
@@ -261,7 +263,7 @@ export class Agent {
     const notices: string[] = [];
     const ui: UI = {
       delta() {},
-      tool: (tool, summary) => this.ui.tool(`${name} > ${tool}`, summary),
+      tool: (tool, summary, diff) => this.ui.tool(`${name} > ${tool}`, summary, diff),
       toolResult() {},
       notice: (text) => void notices.push(text),
       usage(u) {
