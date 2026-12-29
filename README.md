@@ -1,6 +1,7 @@
 # we-code
 
-A terminal AI coding agent inspired by OpenCode.
+A terminal AI coding agent inspired by OpenCode. To understand the code, read
+[How it works inside](docs/HOW-IT-WORKS.md).
 
 ## Start
 
@@ -16,6 +17,7 @@ Sign in to the Claude API with `ant auth login`
     wecode --plan                   # plan only, no edits
     wecode -c                       # resume the last session here
     wecode -p "explain this repo"   # one task, answer on stdout
+    wecode --allow-edits --allow-shell -p "fix the failing test"   # unattended, sandboxed
 
 Type `@` to add a file, `/` for commands, tab to switch between build and plan, esc to
 interrupt. `/sessions` and `/model` open pickers. `/undo` covers file edits, not shell commands.
@@ -96,3 +98,7 @@ It asks before starting one. TypeScript 7 in the project works as is; `typescrip
 
     npm test
     npm run typecheck
+    npm start                        # run from source, without building
+    npm run build                    # after changes, to update the linked `wecode` command
+    npm run eval -- --verify         # check the eval tasks, free
+    npm run eval -- --model ID       # score a model on them, uses API credits
