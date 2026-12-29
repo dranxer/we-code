@@ -8,6 +8,8 @@ export interface AgentDef {
   tools: string[];
   model?: string;
   system: string;
+  /** Defined by the repository rather than by the user. */
+  fromProject?: boolean;
 }
 
 const READ_ONLY = ["read", "glob", "grep"];
@@ -46,7 +48,8 @@ export function parseAgent(file: string, text: string): AgentDef {
 /** Later sources win: built-in, then the user's, then the project's. */
 export async function loadAgents(workspace: string, home = homedir()): Promise<Map<string, AgentDef>> {
   const agents = new Map([[EXPLORE.name, EXPLORE]]);
-  for (const dir of [path.join(home, ".config/wecode/agents"), path.join(workspace, ".wecode/agents")]) {
+  const project = path.join(workspace, ".wecode/agents");
+  for (const dir of [path.join(home, ".config/wecode/agents"), project]) {
     const files = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];
       throw e;
@@ -54,7 +57,7 @@ export async function loadAgents(workspace: string, home = homedir()): Promise<M
     for (const name of files.filter((f) => f.endsWith(".md")).sort()) {
       const file = path.join(dir, name);
       const agent = parseAgent(file, await readFile(file, "utf8"));
-      agents.set(agent.name, agent);
+      agents.set(agent.name, dir === project ? { ...agent, fromProject: true } : agent);
     }
   }
   return agents;

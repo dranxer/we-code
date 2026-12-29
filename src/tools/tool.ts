@@ -5,6 +5,7 @@ import path from "node:path";
 import type { z } from "zod";
 import { readIfExists } from "../config.ts";
 import type { Request } from "../permissions.ts";
+import type { Sandbox } from "../sandbox.ts";
 
 export interface Diff { before: string; after: string }
 
@@ -26,6 +27,8 @@ export interface Tool<S extends z.ZodType = z.ZodType> {
   name: string;
   description: string;
   schema: S;
+  /** Sent to the model instead of `schema`, for tools described by someone else. */
+  jsonSchema?: Record<string, unknown>;
   /** Slow and independent, so neighbouring calls may run at the same time. */
   parallel?: boolean;
   prepare(input: z.output<S>, ctx: ToolContext): Promise<Plan>;
@@ -43,6 +46,7 @@ export class ToolContext {
   readonly canRead: (resource: string) => boolean;
   /** Starts a helper agent. Unset inside helpers. */
   delegate?: (name: string, prompt: string, signal: AbortSignal) => Promise<string>;
+  sandbox?: Sandbox;
   private seen = new Map<string, string>();
   private turns: Turn[] = [];
 
@@ -56,6 +60,7 @@ export class ToolContext {
   fork(): ToolContext {
     const copy = new ToolContext(this.workspace, this.canRead);
     copy.turns = this.turns;
+    if (this.sandbox) copy.sandbox = this.sandbox;
     return copy;
   }
 

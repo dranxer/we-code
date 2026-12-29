@@ -2,16 +2,20 @@
 import { realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
-import { Agent, TOOLS_VERSION, type UI } from "./agent.ts";
+import OpenAI from "openai";
+import { Agent, toolsVersion, type UI } from "./agent.ts";
 import { loadAgents } from "./agents.ts";
 import { loadConfig } from "./config.ts";
 import { LanguageServers } from "./lsp.ts";
 import { attachMentions, projectFiles } from "./mentions.ts";
+import { connectAll } from "./mcp.ts";
+import { Models, splitModel } from "./models.ts";
 import { Permissions } from "./permissions.ts";
 import { buildSystemPrompt } from "./prompt.ts";
-import { AnthropicProvider } from "./provider.ts";
+import { createSandbox } from "./sandbox.ts";
 import { Session } from "./session.ts";
 import { clean } from "./text.ts";
+import { TOOLS } from "./tools/index.ts";
 import { ToolContext } from "./tools/tool.ts";
 import { plainUI } from "./ui/plain.ts";
 
@@ -29,6 +33,7 @@ function explain(e: unknown): string {
     return "Not signed in to the Claude API. Run `ant auth login`, or set ANTHROPIC_API_KEY.";
   if (e instanceof Anthropic.RateLimitError) return 'Rate limited. Wait a moment, then type "continue".';
   if (e instanceof Anthropic.APIConnectionError) return "Could not reach the Claude API. Check your connection.";
+  if (e instanceof OpenAI.APIConnectionError) return "Could not reach the model provider. Is it running, and are you online?";
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -40,21 +45,27 @@ async function start(args: { model?: string; plan?: boolean; continue?: boolean;
   if (args.plan) permissions.mode = "plan";
   if (args["allow-edits"]) permissions.grant({ action: "edit", resource: "*" });
   const helpers = await loadAgents(workspace);
+  const provider = new Models(config.providers);
+  const [mcp, sandbox] = await Promise.all([connectAll(config.mcp, workspace), createSandbox(workspace, config.sandbox)]);
+  const tools = [...TOOLS, ...mcp.tools];
+  const version = toolsVersion(tools);
+  const problems = [...mcp.problems];
+  if (!sandbox && config.sandbox.enabled !== false) problems.push("No sandbox is available here, so approved shell commands run with your full user rights.");
   const newSession = async () => {
     const s = Session.create(workspace, await buildSystemPrompt(workspace, { helpers }));
-    s.adoptTools(TOOLS_VERSION);
+    s.adoptTools(version);
     return s;
   };
   const previous = args.continue ? await Session.latest(workspace) : undefined;
   if (args.continue && !previous) throw new Error("There is no saved session for this directory.");
-  previous?.adoptTools(TOOLS_VERSION);
+  previous?.adoptTools(version);
 
   const lsp = new LanguageServers(workspace);
   process.on("exit", () => lsp.stop());
   const ctx = new ToolContext(workspace, (resource) => permissions.check({ action: "read", resource }) === "allow");
-  const provider = new AnthropicProvider();
+  if (sandbox) ctx.sandbox = sandbox;
   const session = previous ?? (await newSession());
-  const createAgent = (ui: UI) => new Agent({ session, config, provider, permissions, ctx, ui, helpers, lsp });
+  const createAgent = (ui: UI) => new Agent({ session, config, provider, permissions, ctx, ui, tools, helpers, lsp });
 
   /** Runs one turn and reports problems through the UI. */
   const turn = async (agent: Agent, ui: UI, prompt: string, signal: AbortSignal): Promise<boolean> => {
@@ -67,7 +78,11 @@ async function start(args: { model?: string; plan?: boolean; continue?: boolean;
       return false;
     }
   };
-  return { workspace, config, permissions, helpers, previous, newSession, lsp, ctx, provider, createAgent, turn };
+  const stop = async () => {
+    lsp.stop();
+    await mcp.close();
+  };
+  return { version, problems, sandbox, mcpTools: mcp.tools.length, stop, workspace, config, permissions, helpers, previous, newSession, ctx, provider, createAgent, turn };
 }
 type App = Awaited<ReturnType<typeof start>>;
 
@@ -75,10 +90,11 @@ async function oneShot(app: App, prompt: string): Promise<number> {
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
   const ui = plainUI();
+  for (const p of app.problems) ui.notice(p);
   try {
     return (await app.turn(app.createAgent(ui), ui, prompt, stop.signal)) ? 0 : 1;
   } finally {
-    app.lsp.stop();
+    await app.stop();
   }
 }
 
@@ -128,7 +144,7 @@ async function interactive(app: App): Promise<number> {
       const id = await store.choose("Sessions", sessions.map((s) => ({ label: clean(s.title), value: s.id, hint: s.when })));
       const session = id && (await Session.load(workspace, id));
       if (!session) return;
-      session.adoptTools(TOOLS_VERSION);
+      session.adoptTools(app.version);
       agent.reset(session);
       store.set({ context: undefined });
       showResumed(session);
@@ -136,6 +152,7 @@ async function interactive(app: App): Promise<number> {
     async "/model"(argument) {
       const model = argument || (await store.choose("Models", (await app.provider.listModels()).map((id) => ({ label: id, value: id }))));
       if (!model) return;
+      if (splitModel(model).provider !== splitModel(config.model).provider) say(`From now on this conversation, including code in it, goes to ${splitModel(model).provider}.`);
       config.model = model;
       store.set({ model });
     },
@@ -172,7 +189,9 @@ ctrl+c     interrupt, clear the line, or quit`),
     void refreshFiles();
   };
 
-  say(`we-code in ${workspace}\nType /help for commands and keys.`);
+  const features = [app.sandbox ? `shell sandbox on (${app.sandbox.name})` : "no shell sandbox", app.mcpTools && `${app.mcpTools} MCP tools`].filter(Boolean).join(", ");
+  say(`we-code in ${workspace}\n${features}\nType /help for commands and keys.`);
+  for (const p of app.problems) store.ui.notice(p);
   if (app.previous) showResumed(app.previous);
   void refreshFiles();
   const screen = render(
@@ -189,7 +208,7 @@ ctrl+c     interrupt, clear the line, or quit`),
   );
   const exit = () => screen.unmount();
   await screen.waitUntilExit();
-  app.lsp.stop();
+  await app.stop();
   return 0;
 }
 

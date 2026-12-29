@@ -77,7 +77,7 @@ export class Store {
           signal.addEventListener("abort", onAbort);
           // The whole request goes to history, where it can be scrolled and read in full.
           if (req.action !== "edit") this.push({ kind: "info", text: clean(preview) });
-          const always = req.action === "edit" ? "all project edits this session" : req.action === "webfetch" ? "this website this session" : "this exact one this session";
+          const always = req.action === "edit" ? "all project edits this session" : req.action === "webfetch" ? "this website this session" : req.action === "mcp" ? "this tool this session" : "this exact one this session";
           this.set({ ask: { action: req.action, resource: clean(req.resource), always: canAlways ? always : undefined, answer: (a) => finish(() => resolve(a)) } });
         }),
     };

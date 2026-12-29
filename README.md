@@ -19,7 +19,15 @@ Sign in to the Claude API with `ant auth login`
 
 Type `@` to add a file, `/` for commands, tab to switch between build and plan, esc to
 interrupt. `/sessions` and `/model` open pickers. `/undo` covers file edits, not shell commands.
-Approved shell commands run with your full user rights; there is no sandbox yet.
+
+## Safety
+
+- Edits and most commands ask first. Plan mode cannot edit files.
+- Approved commands run in a sandbox (macOS, or Linux with `bubblewrap`): they can write only to the
+  project, temporary folders and package caches, and cannot read keys such as `~/.ssh`. Network is on
+  unless you turn it off. A command that needs more, such as `git push`, asks to run outside it.
+- Language servers and MCP servers are not sandboxed.
+- What the agent reads is sent to the model provider you chose.
 
 ## Configure
 
@@ -35,8 +43,35 @@ Put instructions for the agent in `AGENTS.md` in your project. Settings go in
       ]
     }
 
-Actions: `read`, `glob`, `grep`, `edit`, `shell`, `webfetch`, `agent`, `todo`, `lsp`, `external_directory`. A project can have
-the same settings in `wecode.json`, but its rules can only make permissions stricter.
+Actions: `read`, `glob`, `grep`, `edit`, `shell`, `webfetch`, `agent`, `todo`, `lsp`, `mcp`, `unsandboxed`, `external_directory`.
+A project can set `model`, `effort` and `permissions` in `wecode.json`, but its rules can only
+make permissions stricter.
+
+### Other models
+
+Names with a slash choose another provider: `--model ollama/<name>` (local),
+`openai/<name>` (`OPENAI_API_KEY`) or `openrouter/<name>` (`OPENROUTER_API_KEY`). Any service with
+an OpenAI-style chat completions API can be added in your own config:
+
+    { "providers": { "work": { "baseURL": "https://llm.example.com/v1", "apiKeyEnv": "WORK_LLM_KEY" } } }
+
+Small local models often fail at tool use; pick one made for coding with tools. Ollama may load a
+model with a short context, so start it with, for example, `OLLAMA_CONTEXT_LENGTH=32768`.
+`effort` and automatic summarizing of long sessions work with Claude only.
+
+### MCP servers and the sandbox
+
+These go in your own config only, because they can start programs. `$NAME` reads an environment variable:
+
+    {
+      "mcp": {
+        "files": { "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "TOKEN": "$MY_TOKEN" } },
+        "remote": { "url": "https://example.com/mcp", "headers": { "Authorization": "$MCP_AUTH" } }
+      },
+      "sandbox": { "network": false, "write": ["~/other-folder"] }
+    }
+
+MCP tools are called `<server>__<tool>`; allow one with action `mcp`.
 
 ### Helper agents
 

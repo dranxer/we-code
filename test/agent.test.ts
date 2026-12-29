@@ -13,7 +13,7 @@ import { calls, done, setup } from "./helpers.ts";
 
 test("reads, edits, runs a command and finishes; undo restores", async () => {
   const s = await setup([
-    calls(["read", { path: "a.txt" }]),
+    calls(["read", { path: "a.txt", offset: null, limit: null }]),
     calls(["edit", { path: "a.txt", old_text: "one", new_text: "$& two" }], ["write", { path: "d/new.txt", content: "n" }]),
     calls(["shell", { command: "cat a.txt" }]),
     done,
