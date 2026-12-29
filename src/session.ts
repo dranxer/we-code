@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Message } from "./provider.ts";
 
-export interface SessionData { id: string; workspace: string; system: string; messages: Message[]; tools?: string }
+export interface SessionData { id: string; workspace: string; system: string; messages: Message[]; tools?: string; title?: string }
 
 const directory = (workspace: string, home: string) =>
   path.join(home, ".local/share/wecode/sessions", createHash("sha256").update(workspace).digest("hex").slice(0, 16));
@@ -41,14 +41,31 @@ export class Session {
     });
   }
 
-  static async latest(workspace: string, home = homedir()): Promise<Session | undefined> {
-    const dir = directory(workspace, home);
-    const files = await readdir(dir).catch(() => [] as string[]);
-    const last = files.filter((f) => f.endsWith(".json")).sort().at(-1);
-    if (!last) return undefined;
-    const session = new Session(JSON.parse(await readFile(path.join(dir, last), "utf8")) as SessionData, home);
+  private static async files(workspace: string, home: string): Promise<string[]> {
+    const names = await readdir(directory(workspace, home)).catch(() => [] as string[]);
+    return names.filter((f) => f.endsWith(".json")).sort().reverse();
+  }
+
+  static async load(workspace: string, id: string, home = homedir()): Promise<Session> {
+    const file = path.join(directory(workspace, home), `${id}.json`);
+    const session = new Session(JSON.parse(await readFile(file, "utf8")) as SessionData, home);
     session.repair();
     return session;
+  }
+
+  static async latest(workspace: string, home = homedir()): Promise<Session | undefined> {
+    const [last] = await this.files(workspace, home);
+    return last ? this.load(workspace, path.basename(last, ".json"), home) : undefined;
+  }
+
+  /** The newest 50 sessions. */
+  static async list(workspace: string, home = homedir()): Promise<{ id: string; title: string; when: string }[]> {
+    const files = (await this.files(workspace, home)).slice(0, 50);
+    return Promise.all(files.map(async (f) => {
+      const file = path.join(directory(workspace, home), f);
+      const { id, title } = JSON.parse(await readFile(file, "utf8")) as SessionData;
+      return { id, title: title ?? id, when: (await stat(file)).mtime.toLocaleString() };
+    }));
   }
 
   /** Every tool call needs a result, even if the program stopped halfway. */

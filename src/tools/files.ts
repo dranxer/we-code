@@ -4,7 +4,7 @@ import { defineTool } from "./tool.ts";
 const MAX_LINES = 2000;
 const MAX_CHARS = 60_000;
 
-const prefix = (mark: string, text: string) => text.split("\n").map((l) => `${mark} ${l}`).join("\n");
+export const numberLines = (lines: string[], first = 1) => lines.map((l, i) => `${first + i}| ${l}`).join("\n");
 
 export const readTool = defineTool({
   name: "read",
@@ -49,7 +49,8 @@ export const writeTool = defineTool({
     return {
       requests: ctx.requests("edit", target),
       edited: target,
-      preview: `${before === undefined ? "create" : "REPLACE ALL OF"} ${target.resource}\n${prefix("+", content)}`,
+      preview: `${before === undefined ? "create" : "replace"} ${target.resource}`,
+      diff: { before: before ?? "", after: content },
       async run() {
         await ctx.write(target, content);
         return `Wrote ${target.resource}`;
@@ -75,12 +76,14 @@ export const editTool = defineTool({
     if (count === 0) throw new Error("old_text was not found. Read the file again and copy it exactly.");
     if (count > 1 && !replace_all) throw new Error(`old_text occurs ${count} times. Add surrounding lines or set replace_all.`);
     if (old_text === new_text) throw new Error("old_text and new_text are the same.");
+    const after = before.split(old_text).join(new_text);
     return {
       requests: ctx.requests("edit", target),
       edited: target,
-      preview: `edit ${target.resource}${count > 1 ? ` (${count} places)` : ""}\n${prefix("-", old_text)}\n${prefix("+", new_text)}`,
+      preview: `edit ${target.resource}${count > 1 ? ` (${count} places)` : ""}`,
+      diff: { before, after },
       async run() {
-        await ctx.write(target, before.split(old_text).join(new_text));
+        await ctx.write(target, after);
         return `Edited ${target.resource} (${count} replacement${count > 1 ? "s" : ""})`;
       },
     };

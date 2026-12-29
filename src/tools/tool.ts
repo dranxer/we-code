@@ -6,6 +6,8 @@ import type { z } from "zod";
 import { readIfExists } from "../config.ts";
 import type { Request } from "../permissions.ts";
 
+export interface Diff { before: string; after: string }
+
 export interface Plan {
   /** What must be permitted before `run` is called. */
   requests: Request[];
@@ -13,6 +15,8 @@ export interface Plan {
   preview: string;
   /** Names this call when several run at once. */
   label?: string;
+  /** The change this call makes, shown to the user. */
+  diff?: Diff;
   /** The file this call changes, checked for errors afterwards. */
   edited?: Target;
   run(signal: AbortSignal): Promise<string>;
@@ -53,6 +57,11 @@ export class ToolContext {
     const copy = new ToolContext(this.workspace, this.canRead);
     copy.turns = this.turns;
     return copy;
+  }
+
+  /** A new conversation has not seen any files yet. */
+  forget(): void {
+    this.seen.clear();
   }
 
   /** Resolves symlinks, so a link inside the project cannot hide a target outside it. */
