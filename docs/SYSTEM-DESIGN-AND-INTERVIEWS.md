@@ -262,11 +262,12 @@ For every component below, remember the interview structure: **Problem -> Design
 ### The 30-Second Pitch
 > "I worked on `we-code`, a lightweight (~2,700 LOC) OpenCode-inspired terminal coding agent in TypeScript. Instead of hiding behind a heavy agent framework, it implements the entire stack cleanly: an event-driven agent loop with parallel read-only tool batching, doom-loop detection, a 3-layer monotonic permission engine, OS-level sandboxing (`sandbox-exec` / `bubblewrap`), a hand-written LSP JSON-RPC client for instant post-edit type checking, MCP integration, and prompt-cache-optimized multi-provider streaming — all verified with 48 automated unit/integration tests and hidden-test evals."
 
-### Top 4 "Deep Engineering Stories" to Highlight
+### Top 5 "Deep Engineering Stories" to Highlight
 1. **Why prompt caching shapes the entire architecture:** Explain how changing even 1 byte in the system prompt destroys a 90% cost discount — which is why mode switches go into the next user message, MCP tools are sorted deterministically, and history is strictly append-only.
 2. **Defending against prompt injection & hostile repos:** Explain the 3-layer strictest-wins permission model, symlink `realpath` checks, `$()`/backtick command-splitting for deny rules, read-only `.git/hooks` in the OS sandbox, and ANSI escape sanitization (`clean()`).
 3. **Concurrency without chaos:** Explain parallel read-only tool execution (`read`, `glob`, `grep`, `webfetch`, `agent`) combined with a promise-chain `Gate` for sequential user approvals and `ctx.fork()` for subagent isolation.
 4. **Reliability & crash recovery:** Explain the `tool_use` <-> `tool_result` 1:1 invariant, `Session.repair()` + atomic temp-file `rename()`, `SIGTERM -> SIGKILL` process-group cleanup, and doom-loop detection.
+5. **Cross-provider wire protocol debugging (Gemini `thought_signature`):** Explain how Gemini 3+ thinking models attach an encrypted `extra_content.google.thought_signature` to streamed `tool_calls` over the OpenAI-compatible endpoint and reject turn 2 with HTTP 400 if your client drops it — and how `we-code` preserves it in `openai.ts` while stripping it in `provider.ts` if the user switches back to Claude mid-session!
 
 ---
 
@@ -412,7 +413,129 @@ flowchart LR
 
 ---
 
-## 10. Quick Revision Checklist Before Any Interview
+## 10. Wire-Level Examples (What Actually Travels Over the Wire)
+
+Interviewers love when you can sketch the **exact** wire payloads instead of hand-waving.
+
+### A. Multi-Provider History Translation (`Anthropic` <-> `OpenAI / Gemini`)
+Internally, `we-code` stores one canonical format (Anthropic blocks):
+```json
+[
+  { "role": "user", "content": [{ "type": "text", "text": "who made we-code?" }] },
+  {
+    "role": "assistant",
+    "content": [{
+      "type": "tool_use",
+      "id": "call_1",
+      "name": "grep",
+      "input": { "pattern": "author" },
+      "extra_content": { "google": { "thought_signature": "EpoECpcEARFNMg==" } }
+    }]
+  },
+  {
+    "role": "user",
+    "content": [{ "type": "tool_result", "tool_use_id": "call_1", "content": "package.json:5:\"author\": \"Yash Tewari\"" }]
+  }
+]
+```
+When talking to Gemini/OpenAI, `toChat()` (`src/openai.ts`) converts that to:
+```json
+[
+  { "role": "system", "content": "You are we-code..." },
+  { "role": "user", "content": "who made we-code?" },
+  {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [{
+      "id": "call_1",
+      "type": "function",
+      "function": { "name": "grep", "arguments": "{\"pattern\":\"author\"}" },
+      "extra_content": { "google": { "thought_signature": "EpoECpcEARFNMg==" } }
+    }]
+  },
+  { "role": "tool", "tool_call_id": "call_1", "content": "package.json:5:\"author\": \"Yash Tewari\"" }
+]
+```
+Notice why `provider.ts` strips `extra_content` before sending to Claude: if a user starts a session on Gemini and switches to Claude with `/model`, Claude's strict schema validator would reject unknown keys on `tool_use` blocks.
+
+### B. LSP JSON-RPC 2.0 Framing (`src/lsp.ts`)
+Over stdio, every LSP message is framed with byte length (UTF-8 bytes, **not** JS `.length`!):
+```text
+Content-Length: 92\r\n
+\r\n
+{"jsonrpc":"2.0","id":2,"method":"textDocument/diagnostic","params":{"textDocument":{"uri":"file:///..."}}}
+```
+
+### C. OS Sandbox Invocation (`src/sandbox.ts`)
+- **macOS (`sandbox-exec`):** Parameterized Seatbelt profile (`-D P0=/path/to/repo`) with `(deny file-write*)`, selective `(allow file-write* (subpath (param "P0")))`, `(deny file-write* ... .git/hooks)`, `(deny file-write-unlink (literal ".../.git"))`, and `(deny file-read* ... ~/.ssh)`.
+- **Linux (`bubblewrap`):** `bwrap --ro-bind / / --dev /dev --proc /proc --bind <repo> <repo> --ro-bind <repo>/.git/hooks <repo>/.git/hooks --tmpfs ~/.ssh --unshare-pid --die-with-parent --new-session /bin/bash -c "<cmd>"`.
+
+---
+
+## 11. Trade-Offs Comparison Matrix (Great for "Why X over Y?" Questions)
+
+| Decision | `we-code` Choice | Alternative | Why `we-code` Chose It |
+|---|---|---|---|
+| **Agent framework** | Hand-written ~80-line loop | LangChain / CrewAI / AutoGen | Exact prompt-cache prefix control, mid-stream `AbortSignal`, human approval gating, zero framework bloat |
+| **File editing** | Exact-string `old_text -> new_text` | Line-number patch / unified diff | Models miscount line numbers; exact match self-verifies before writing |
+| **Concurrency** | Parallel read-only (`<=4`), sequential writes | All sequential, or all parallel | Fast codebase exploration without file-write races or scrambled approval prompts |
+| **Undo** | Per-turn `{ before, after }` map with disk check | Git stash / APFS snapshots | Zero git noise and instant rollback; trade-off: doesn't undo shell side effects |
+| **Sandbox** | OS kernel (`sandbox-exec` / `bwrap`) | Docker container | Sub-10ms startup, zero Docker daemon dependency; trade-off: weaker than microVM for multi-tenant cloud |
+| **Context overflow** | Anthropic server-side compaction + subagents | Client-side RAG / vector DB | Preserves exact code context without retrieval misses; subagents isolate noisy searches |
+
+---
+
+## 12. Live Coding / Machine Coding Practice Problems (From `we-code`)
+
+If an interviewer asks you to code a piece of an AI agent live in 30–45 minutes, these 3 patterns come up constantly:
+
+### Problem 1: Promise-Chain `Gate` (Serialize Async Prompts)
+*"Multiple tools run in parallel, but only one user approval prompt can be active at a time. Write a `Gate` class."*
+```ts
+class Gate {
+  private last: Promise<unknown> = Promise.resolve();
+  run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.last.then(task);
+    // Catch so a failed task never permanently breaks the queue for later callers!
+    this.last = result.catch(() => {});
+    return result;
+  }
+}
+```
+**Key interview gotcha:** Always attach `.catch(() => {})` on `this.last` so one rejected approval doesn't poison the chain forever.
+
+### Problem 2: Bounded Parallel Batching (Read-Only Parallel, Writes Sequential)
+*"Given tool calls, run adjacent parallel-safe calls concurrently up to `maxParallel`, while keeping non-parallel calls strictly ordered."*
+```ts
+async function executeAll(calls: ToolUse[], isParallel: (c: ToolUse) => boolean, runOne: (c: ToolUse) => Promise<ToolResult>, maxParallel = 4) {
+  const results: ToolResult[] = [];
+  while (results.length < calls.length) {
+    const start = results.length;
+    let end = start + 1;
+    while (end < calls.length && isParallel(calls[start]!) && isParallel(calls[end]!) && end - start < maxParallel) end++;
+    results.push(...(await Promise.all(calls.slice(start, end).map(runOne))));
+  }
+  return results;
+}
+```
+
+### Problem 3: Abort-Aware Retry with Backoff
+*"Retry a flaky LLM stream up to `maxRetries` times, backing off between attempts, but abort immediately if the user hits Esc (`AbortSignal`)."*
+```ts
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+```
+**Key interview gotcha:** Always clean up both `clearTimeout(timer)` and `signal.removeEventListener("abort", onAbort)` to prevent memory leaks!
+
+---
+
+## 13. Quick Revision Checklist Before Any Interview
 
 - [ ] Can I draw the **agent loop** and explain all 5 `stop_reason` cases from memory?
 - [ ] Can I explain **Rule #1** (every `tool_use` needs exactly one `tool_result`) and why violating it breaks the API?
