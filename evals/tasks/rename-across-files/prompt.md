@@ -1,0 +1,1 @@
+Rename the function getUser to findUserById everywhere, including the docs. Behaviour must not change, and the old name should be gone.

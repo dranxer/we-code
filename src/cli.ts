@@ -26,6 +26,7 @@ wecode -p "task" [options]  do one task and exit
       --plan         start in plan mode (no edits)
       --model ID     model to use
       --allow-edits  allow project file edits without asking
+      --allow-shell  allow shell commands without asking, inside the sandbox only
   -h, --help`;
 
 function explain(e: unknown): string {
@@ -37,16 +38,23 @@ function explain(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-async function start(args: { model?: string; plan?: boolean; continue?: boolean; "allow-edits"?: boolean }) {
+async function start(args: { model?: string; plan?: boolean; continue?: boolean; "allow-edits"?: boolean; "allow-shell"?: boolean }) {
   const workspace = await realpath(process.cwd());
   const config = await loadConfig(workspace);
   if (args.model) config.model = args.model;
   const permissions = new Permissions(config.userRules, config.projectRules);
   if (args.plan) permissions.mode = "plan";
-  if (args["allow-edits"]) permissions.grant({ action: "edit", resource: "*" });
+  if (args["allow-edits"]) permissions.grantAll("edit");
   const helpers = await loadAgents(workspace);
   const provider = new Models(config.providers);
   const [mcp, sandbox] = await Promise.all([connectAll(config.mcp, workspace), createSandbox(workspace, config.sandbox)]);
+  if (args["allow-shell"]) {
+    if (!sandbox) {
+      await mcp.close();
+      throw new Error("--allow-shell needs a working sandbox, and there is none here.");
+    }
+    permissions.grantAll("shell");
+  }
   const tools = [...TOOLS, ...mcp.tools];
   const version = toolsVersion(tools);
   const problems = [...mcp.problems];
@@ -220,6 +228,7 @@ async function main(): Promise<number> {
       plan: { type: "boolean" },
       model: { type: "string" },
       "allow-edits": { type: "boolean" },
+      "allow-shell": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });

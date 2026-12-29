@@ -5,15 +5,18 @@
   "description": "A terminal AI coding agent inspired by OpenCode",
   "type": "module",
   "bin": {
-    "wecode": "src/cli.ts"
+    "wecode": "dist/cli.js"
   },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "start": "node src/cli.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "eval": "node evals/run.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -29,5 +32,9 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "typescript": "^7.1.2"
-  }
+  },
+  "files": [
+    "dist",
+    "docs"
+  ]
 }

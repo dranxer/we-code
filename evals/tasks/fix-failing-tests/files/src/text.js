@@ -1,0 +1,7 @@
+export function slugify(title) {
+  return title.toLowerCase().replace(" ", "-");
+}
+
+export function truncate(text, max) {
+  return text.length > max ? text.slice(0, max) + "…" : text;
+}

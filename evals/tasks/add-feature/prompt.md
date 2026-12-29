@@ -1,0 +1,1 @@
+Add an optional ttl in milliseconds as a third argument to Cache.set. An expired entry must behave as if it was never set, in get, has and size. Entries without a ttl never expire.

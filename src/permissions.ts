@@ -67,6 +67,7 @@ export const isProtected = (req: Request) =>
 export class Permissions {
   mode: Mode = "build";
   private grants: Request[] = [];
+  private grantedActions = new Set<string>();
   private userRules: Rule[];
   private projectRules: Rule[];
 
@@ -95,15 +96,22 @@ export class Permissions {
     if (isProtected(req)) return false;
     // What was fine while building may not be while planning.
     if (this.mode === "plan" && (isCommand(req) || req.action === "mcp")) return false;
+    if (this.grantedActions.has(req.action)) return true;
     return this.grants.some((g) => {
       if (g.action !== req.action) return false;
       if (g.action === "webfetch") return URL.parse(g.resource)?.origin === URL.parse(req.resource)?.origin;
-      return g.resource === req.resource || (g.action === "edit" && g.resource === "*");
+      return g.resource === req.resource;
     });
   }
 
   /** "Always" lasts for this process: all ordinary project edits, this website, or this exact command or path. */
   grant(req: Request): void {
-    this.grants.push(req.action === "edit" ? { action: "edit", resource: "*" } : req);
+    if (req.action === "edit") this.grantAll("edit");
+    else this.grants.push(req);
+  }
+
+  /** Answers yes to every question of this kind. Deny rules and protected files are not affected. */
+  grantAll(action: "edit" | "shell"): void {
+    this.grantedActions.add(action);
   }
 }
