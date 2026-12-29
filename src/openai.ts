@@ -13,7 +13,15 @@ export function toChat(system: string, messages: Message[]): ChatMessage[] {
       const calls = blocks.flatMap((b) => (b.type === "tool_use" ? { id: b.id, type: "function" as const, function: { name: b.name, arguments: JSON.stringify(b.input) } } : []));
       if (text || calls.length) out.push({ role: "assistant", content: text || null, ...(calls.length && { tool_calls: calls }) });
     } else {
-      for (const b of blocks) if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: String(b.content) });
+      for (const b of blocks) {
+        if (b.type !== "tool_result") continue;
+        const content = typeof b.content === "string"
+          ? b.content
+          : Array.isArray(b.content)
+            ? b.content.map((p) => (p.type === "text" ? p.text : `[${p.type}]`)).join("\n")
+            : String(b.content ?? "");
+        out.push({ role: "tool", tool_call_id: b.tool_use_id, content });
+      }
       if (text) out.push({ role: "user", content: text });
     }
   }
@@ -42,7 +50,7 @@ export class OpenAIProvider implements Provider {
         stream: true,
         stream_options: { include_usage: true },
         messages: toChat(req.system, req.messages),
-        tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description ?? "", parameters: t.input_schema as Record<string, unknown> } })),
+        ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description ?? "", parameters: t.input_schema as Record<string, unknown> } })) } : {}),
       },
       { signal: req.signal },
     );
@@ -80,7 +88,7 @@ export class OpenAIProvider implements Provider {
     if (!finish) throw new BrokenReplyError("The reply broke off.");
 
     const cutOff = finish === "length";
-    const toolUses = [...calls.values()].map((c, i) => {
+    const toolUses = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c], i) => {
       let input: unknown = {};
       try {
         if (c.args.trim()) input = JSON.parse(c.args);
@@ -95,7 +103,7 @@ export class OpenAIProvider implements Provider {
       stop_reason: toolUses.length && !cutOff ? "tool_use" : (STOP[finish] ?? "end_turn"),
       stop_details: null,
       content: [...(text ? [{ type: "text", text }] : []), ...toolUses],
-      usage: { input_tokens: (usage?.prompt_tokens ?? 0) - cached, cache_read_input_tokens: cached, output_tokens: usage?.completion_tokens ?? 0 },
+      usage: { input_tokens: Math.max(0, (usage?.prompt_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: usage?.completion_tokens ?? 0 },
     } as unknown as Reply;
   }
 }

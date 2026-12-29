@@ -6,6 +6,7 @@ import OpenAI from "openai";
 import { Agent, toolsVersion, type UI } from "./agent.ts";
 import { loadAgents } from "./agents.ts";
 import { loadConfig } from "./config.ts";
+import { formatCost } from "./cost.ts";
 import { LanguageServers } from "./lsp.ts";
 import { attachMentions, projectFiles } from "./mentions.ts";
 import { connectAll } from "./mcp.ts";
@@ -111,7 +112,7 @@ async function interactive(app: App): Promise<number> {
   const { render } = await import("ink");
   const { createElement } = await import("react");
   const { App: Screen, COMMANDS } = await import("./ui/app.ts");
-  const { Store } = await import("./ui/store.ts");
+  const { EMPTY_TOTALS, Store } = await import("./ui/store.ts");
   const { config, ctx, permissions, workspace } = app;
 
   const store = new Store(config.model, permissions.mode);
@@ -141,9 +142,21 @@ async function interactive(app: App): Promise<number> {
       if (skipped.length) say(`Left alone, changed since: ${skipped.join(", ")}`);
       if (!restored.length && !skipped.length) say("Nothing to undo.");
     },
+    "/clear": () => store.clear(),
+    "/cost": () => {
+      const t = store.state.totals;
+      const cachePct = t.input ? Math.round((t.cached / t.input) * 100) : 0;
+      const lines = [
+        `Model: ${config.model}`,
+        `Total: ${t.input.toLocaleString()} in (${t.cached.toLocaleString()} cached, ${cachePct}%), ${t.output.toLocaleString()} out`,
+        ...(t.helpers.input || t.helpers.output ? [`Helpers: ${t.helpers.input.toLocaleString()} in (${t.helpers.cached.toLocaleString()} cached), ${t.helpers.output.toLocaleString()} out`] : []),
+        `Estimated cost: ${t.cost !== undefined ? formatCost(t.cost) : "unknown for this model"}`,
+      ];
+      say(lines.join("\n"));
+    },
     async "/new"() {
       agent.reset(await app.newSession());
-      store.set({ context: undefined });
+      store.set({ context: undefined, totals: EMPTY_TOTALS() });
       say("New session.");
     },
     async "/sessions"() {
@@ -154,7 +167,7 @@ async function interactive(app: App): Promise<number> {
       if (!session) return;
       session.adoptTools(app.version);
       agent.reset(session);
-      store.set({ context: undefined });
+      store.set({ context: undefined, totals: EMPTY_TOTALS() });
       showResumed(session);
     },
     async "/model"(argument) {

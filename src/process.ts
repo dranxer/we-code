@@ -21,10 +21,17 @@ export function run(
     let tail = "";
     let total = 0;
     let timedOut = false;
-    const kill = () => {
+    let killTimer: NodeJS.Timeout | undefined;
+    const signalGroup = (sig: NodeJS.Signals) => {
       try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
+        if (child.pid) process.kill(-child.pid, sig);
       } catch { /* already gone */ }
+    };
+    const kill = () => signalGroup("SIGKILL");
+    /** Ask politely with SIGTERM so tools (e.g. git) can remove lockfiles, then escalate to SIGKILL. */
+    const terminate = () => {
+      signalGroup("SIGTERM");
+      killTimer ??= setTimeout(kill, 250).unref();
     };
     const onData = (text: string) => {
       total += text.length;
@@ -37,11 +44,12 @@ export function run(
     };
     child.stdout.setEncoding("utf8").on("data", onData);
     child.stderr.setEncoding("utf8").on("data", onData);
-    const timer = opts.timeoutMs ? setTimeout(() => { timedOut = true; kill(); }, opts.timeoutMs) : undefined;
-    opts.signal?.addEventListener("abort", kill, { once: true });
+    const timer = opts.timeoutMs ? setTimeout(() => { timedOut = true; terminate(); }, opts.timeoutMs) : undefined;
+    opts.signal?.addEventListener("abort", terminate, { once: true });
     const cleanup = () => {
       clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", kill);
+      clearTimeout(killTimer);
+      opts.signal?.removeEventListener("abort", terminate);
     };
     child.on("error", (e) => { cleanup(); reject(e); });
     // A background child can hold the pipes open; stop it when the main process ends.

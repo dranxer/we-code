@@ -34,6 +34,7 @@ function finish(lines: string[], truncated: boolean): string {
 
 export const globTool = defineTool({
   name: "glob",
+  parallel: true,
   description: 'Find files by name pattern, such as "**/*.ts". Skips hidden and git-ignored files.',
   schema: z.object({ pattern: z.string(), path: z.string().optional().describe("Directory to search; default is the project") }),
   async prepare({ pattern, path: dir = "." }, ctx) {
@@ -52,6 +53,7 @@ export const globTool = defineTool({
 
 export const grepTool = defineTool({
   name: "grep",
+  parallel: true,
   description: "Search file contents with a regular expression (ripgrep syntax). Skips hidden and git-ignored files.",
   schema: z.object({
     pattern: z.string(),

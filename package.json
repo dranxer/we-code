@@ -1,8 +1,29 @@
 {
   "name": "we-code",
   "version": "0.1.0",
-  "private": true,
   "description": "A terminal AI coding agent inspired by OpenCode",
+  "license": "MIT",
+  "author": "Yash Tewari",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dranxer/we-code.git"
+  },
+  "homepage": "https://github.com/dranxer/we-code#readme",
+  "bugs": {
+    "url": "https://github.com/dranxer/we-code/issues"
+  },
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "cli",
+    "terminal",
+    "opencode",
+    "claude",
+    "gemini",
+    "openai",
+    "mcp",
+    "lsp"
+  ],
   "type": "module",
   "bin": {
     "wecode": "dist/cli.js"
@@ -12,7 +33,7 @@
   },
   "scripts": {
     "start": "node src/cli.ts",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "prepare": "npm run build",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc",
@@ -35,6 +56,8 @@
   },
   "files": [
     "dist",
-    "docs"
+    "docs",
+    "LICENSE",
+    "README.md"
   ]
 }

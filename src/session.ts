@@ -58,14 +58,20 @@ export class Session {
     return last ? this.load(workspace, path.basename(last, ".json"), home) : undefined;
   }
 
-  /** The newest 50 sessions. */
+  /** The newest 50 sessions. Corrupted or unreadable session files are skipped. */
   static async list(workspace: string, home = homedir()): Promise<{ id: string; title: string; when: string }[]> {
     const files = (await this.files(workspace, home)).slice(0, 50);
-    return Promise.all(files.map(async (f) => {
-      const file = path.join(directory(workspace, home), f);
-      const { id, title } = JSON.parse(await readFile(file, "utf8")) as SessionData;
-      return { id, title: title ?? id, when: (await stat(file)).mtime.toLocaleString() };
+    const entries = await Promise.all(files.map(async (f) => {
+      try {
+        const file = path.join(directory(workspace, home), f);
+        const { id, title } = JSON.parse(await readFile(file, "utf8")) as SessionData;
+        if (!id) return undefined;
+        return { id, title: title ?? id, when: (await stat(file)).mtime.toLocaleString() };
+      } catch {
+        return undefined;
+      }
     }));
+    return entries.filter((e): e is NonNullable<typeof e> => e !== undefined);
   }
 
   /** Every tool call needs a result, even if the program stopped halfway. */
@@ -86,7 +92,8 @@ export class Session {
     const dir = directory(this.data.workspace, this.home);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `${this.data.id}.json`);
-    await writeFile(`${file}.tmp`, JSON.stringify(this.data), { mode: 0o600 });
-    await rename(`${file}.tmp`, file);
+    const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 6)}.tmp`;
+    await writeFile(tmp, JSON.stringify(this.data), { mode: 0o600 });
+    await rename(tmp, file);
   }
 }

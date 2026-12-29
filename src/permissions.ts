@@ -44,7 +44,22 @@ function matches(pattern: string, value: string, ignoreCase: boolean): boolean {
 
 const isCompound = (command: string) => /[;&|<>`$(){}\\\n\r]/.test(command);
 
-/** "unsandboxed" is a shell command that asks to run outside the sandbox. */
+/** Extracts sub-commands from compound shell strings, including $(...) and backtick substitutions. */
+function splitCommands(command: string): string[] {
+  const out: string[] = [];
+  const collect = (s: string) => {
+    for (const part of s.split(/&&|\|\||[;|&\n\r]/)) {
+      const trimmed = part.trim().replace(/^[(\s]+|[)\s]+$/g, "");
+      if (trimmed) out.push(trimmed);
+    }
+  };
+  collect(command);
+  for (const m of command.matchAll(/\$\(([^)]+)\)|`([^`]+)`/g)) {
+    const inner = m[1] ?? m[2];
+    if (inner) collect(inner);
+  }
+  return out;
+}
 const isCommand = (req: Request) => req.action === "shell" || req.action === "unsandboxed";
 
 function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
@@ -77,7 +92,7 @@ export class Permissions {
   }
 
   check(req: Request): Effect {
-    const parts = isCommand(req) ? req.resource.split(/&&|\|\||[;|&\n]/).map((s) => s.trim()).filter(Boolean) : [];
+    const parts = isCommand(req) ? splitCommands(req.resource) : [];
     // Rules that deny a shell command also deny it outside the sandbox.
     const candidates = [req, ...[...parts, ...(isCommand(req) ? [req.resource] : [])].map((resource) => ({ action: "shell", resource }))];
     // Each layer can only make the result stricter, so a repo's config cannot grant itself access.

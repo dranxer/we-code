@@ -1,5 +1,6 @@
 import { Box, Static, Text, useAnimation, useInput, usePaste } from "ink";
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { formatCost } from "../cost.ts";
 import { matchFiles } from "../mentions.ts";
 import { clean } from "../text.ts";
 import { backspace, complete, completionAt, deleteToStart, deleteWord, EMPTY, end, home, insert, left, right, type Editor } from "./editor.ts";
@@ -9,6 +10,8 @@ export const COMMANDS: Record<string, string> = {
   "/plan": "explore and plan, edits blocked",
   "/build": "make changes",
   "/undo": "revert the last turn's file edits",
+  "/clear": "clear the screen (keeps session)",
+  "/cost": "show session tokens and estimated cost",
   "/new": "start a new session",
   "/sessions": "open an earlier session",
   "/model": "choose a model",
@@ -186,7 +189,12 @@ export function App({ store, actions }: { store: Store; actions: Actions }) {
     if ((key.ctrl && input === "c") || (key.escape && !ask)) actions.interrupt();
   }, { isActive: busySince !== undefined });
   useEffect(() => () => actions.interrupt(), []);
-  const status = [state.mode, state.model, context && `context ${short(context.input + context.output)} (${short(context.cached)} cached)`].filter(Boolean).join("  ·  ");
+  const status = [
+    state.mode,
+    state.model,
+    context && `context ${short(context.input + context.output)} (${short(context.cached)} cached)`,
+    state.totals.cost !== undefined && formatCost(state.totals.cost),
+  ].filter(Boolean).join("  ·  ");
   return h(Box, { flexDirection: "column" },
     h(Static<Item>, { items: state.items, children: (item) => h(ItemView, { key: item.id, item }) }),
     live?.text ? h(ItemView, { item: { id: -1, kind: live.type, text: live.text } }) : null,
