@@ -1,6 +1,6 @@
 # we-code
 
-A terminal AI coding agent inspired by OpenCode. The roadmap is in [PLAN.md](PLAN.md).
+A terminal AI coding agent inspired by OpenCode.
 
 ## Start
 
@@ -34,8 +34,27 @@ Put instructions for the agent in `AGENTS.md` in your project. Settings go in
       ]
     }
 
-Actions: `read`, `glob`, `grep`, `edit`, `shell`, `external_directory`. A project can have
+Actions: `read`, `glob`, `grep`, `edit`, `shell`, `webfetch`, `agent`, `todo`, `lsp`, `external_directory`. A project can have
 the same settings in `wecode.json`, but its rules can only make permissions stricter.
+
+### Helper agents
+
+The main agent can hand work to helpers that run side by side. `explore` is built in. Add your
+own in `.wecode/agents/<name>.md` (this project) or `~/.config/wecode/agents/<name>.md`:
+
+    ---
+    description: Reviews changes for bugs
+    tools: read, glob, grep, shell
+    ---
+    Review the current changes. List problems by severity with file and line.
+
+`tools` defaults to `read, glob, grep`; `model` is optional. Helpers follow the same permission rules.
+
+### Type errors after edits
+
+If a language server is available, errors in an edited file go straight back to the model.
+It asks before starting one. TypeScript 7 in the project works as is; `typescript-language-server`,
+`pyright-langserver`, `gopls` and `rust-analyzer` are used when they are on your `PATH`.
 
 ## Develop
 

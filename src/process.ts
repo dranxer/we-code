@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
 
+/** Programs we start never need the API credentials. */
+export const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANTHROPIC_")));
+
 export interface RunResult { code: number | null; output: string; timedOut: boolean; truncated: boolean }
 
 /** Runs a program in its own process group so a timeout or interrupt also stops its children. */

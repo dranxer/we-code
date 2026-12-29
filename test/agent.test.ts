@@ -7,46 +7,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { Agent, type Answer, type UI } from "../src/agent.ts";
-import { Permissions, type Rule } from "../src/permissions.ts";
-import { AnthropicProvider, dropAbandoned, type Message, type ModelRequest, type Provider, type Reply } from "../src/provider.ts";
+import { AnthropicProvider, dropAbandoned, type Reply } from "../src/provider.ts";
 import { Session } from "../src/session.ts";
-import { ToolContext } from "../src/tools/tool.ts";
-
-type Call = [name: string, input: unknown];
-let ids = 0;
-const calls = (...list: Call[]): Partial<Reply> => ({
-  stop_reason: "tool_use",
-  content: list.map(([name, input]) => ({ type: "tool_use", id: `t${++ids}`, name, input })) as Reply["content"],
-});
-const done: Partial<Reply> = { stop_reason: "end_turn", content: [{ type: "text", text: "ok", citations: null }] };
-
-async function setup(replies: Partial<Reply>[], o: { answer?: Answer; rules?: Rule[]; provider?: Provider } = {}) {
-  const base = await realpath(await mkdtemp(path.join(tmpdir(), "wecode-")));
-  const permissions = new Permissions(o.rules);
-  const ctx = new ToolContext(base, (resource) => permissions.check({ action: "read", resource }) === "allow");
-  const asked: string[] = [];
-  const notices: string[] = [];
-  const requests: ModelRequest[] = [];
-  const ui: UI = {
-    delta() {}, tool() {}, toolResult() {}, usage() {},
-    notice: (t) => void notices.push(t),
-    approve: async (r) => (asked.push(`${r.action} ${r.resource}`), o.answer ?? "once"),
-  };
-  const provider: Provider = o.provider ?? {
-    async stream(req) {
-      requests.push(structuredClone({ ...req, signal: undefined }) as unknown as ModelRequest);
-      const next = replies.shift();
-      if (!next) throw new Error("no more replies");
-      return { usage: {}, ...next } as Reply;
-    },
-  };
-  const home = path.join(base, ".home");
-  const session = Session.create(base, "sys", home);
-  const agent = new Agent({ session, config: { model: "m", effort: "high" }, provider, permissions, ctx, ui });
-  const results = () => session.data.messages.flatMap((m: Message) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === "tool_result").map((b) => String(b.content));
-  return { base, home, permissions, ctx, asked, notices, requests, session, agent, results, send: (t = "go") => agent.send(t, new AbortController().signal) };
-}
+import { calls, done, setup } from "./helpers.ts";
 
 test("reads, edits, runs a command and finishes; undo restores", async () => {
   const s = await setup([
@@ -215,7 +178,7 @@ test("the real SDK streams a tool call and its result over HTTP", async () => {
     s.agent.config.model = "claude-opus-5-6";
     await writeFile(path.join(s.base, "a.txt"), "");
     assert.equal(await s.send(), true);
-    assert.equal(bodies[0].tools.length, 6);
+    assert.equal(bodies[0].tools.length, 9);
     assert.equal(bodies[0].fallbacks, "default");
     assert.equal(bodies[1].messages.at(-1).content[0].content, "a.txt");
   } finally {

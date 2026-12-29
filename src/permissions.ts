@@ -19,6 +19,8 @@ const DEFAULTS: Rule[] = [
   rule("read", "*", "allow"),
   rule("glob", "*", "allow"),
   rule("grep", "*", "allow"),
+  rule("agent", "*", "allow"),
+  rule("todo", "*", "allow"),
   ...[".env", "*/.env", ".env.*", "*/.env.*"].map((p) => rule("read", p, "ask")),
   rule("read", "*.env.example", "allow"),
   ...READ_ONLY_SHELL,
@@ -49,9 +51,9 @@ function evaluate(rules: Rule[], req: Request, fallback: Effect): Effect {
   return effect;
 }
 
-/** Files that control secrets, git hooks or this tool's own rules. */
+/** Files that control secrets, git hooks, helper agents or this tool's own rules. */
 export const isProtected = (req: Request) =>
-  req.action !== "shell" && /(^|\/)(\.git(\/|$)|\.env($|\.)|wecode\.json$)/i.test(req.resource);
+  !["shell", "webfetch"].includes(req.action) && /(^|\/)(\.(git|wecode)(\/|$)|\.env($|\.)|wecode\.json$)/i.test(req.resource);
 
 export class Permissions {
   mode: Mode = "build";
@@ -81,10 +83,14 @@ export class Permissions {
 
   private isGranted(req: Request): boolean {
     if (isProtected(req)) return false;
-    return this.grants.some((g) => g.action === req.action && (g.resource === req.resource || (g.action === "edit" && g.resource === "*")));
+    return this.grants.some((g) => {
+      if (g.action !== req.action) return false;
+      if (g.action === "webfetch") return URL.parse(g.resource)?.origin === URL.parse(req.resource)?.origin;
+      return g.resource === req.resource || (g.action === "edit" && g.resource === "*");
+    });
   }
 
-  /** "Always" lasts for this process: all ordinary project edits, or this exact command or path. */
+  /** "Always" lasts for this process: all ordinary project edits, this website, or this exact command or path. */
   grant(req: Request): void {
     this.grants.push(req.action === "edit" ? { action: "edit", resource: "*" } : req);
   }

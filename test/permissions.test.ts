@@ -45,3 +45,18 @@ test("always covers ordinary edits but never protected files", () => {
   assert.equal(p.check(shell("npm test")), "allow");
   assert.equal(p.check(shell("npm test x")), "ask");
 });
+
+test("web pages ask, and always covers that website only", () => {
+  const p = new Permissions();
+  const web = (resource: string) => ({ action: "webfetch", resource });
+  assert.equal(p.check(web("https://a.com/x")), "ask");
+  p.grant(web("https://a.com/x"));
+  assert.equal(p.check(web("https://a.com/y")), "allow");
+  for (const u of ["https://a.com.evil.com/", "http://a.com/", "https://b.com/?u=https://a.com/"]) assert.equal(p.check(web(u)), "ask", u);
+});
+
+test("helper agent files are protected", () => {
+  const p = new Permissions();
+  p.grant(edit("a.ts"));
+  assert.equal(p.check(edit(".wecode/agents/x.md")), "ask");
+});

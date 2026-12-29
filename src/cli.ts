@@ -3,8 +3,10 @@ import { realpath } from "node:fs/promises";
 import { createInterface, type Interface } from "node:readline/promises";
 import { parseArgs, styleText } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
-import { Agent, type UI } from "./agent.ts";
+import { Agent, TOOLS_VERSION, type UI } from "./agent.ts";
+import { loadAgents } from "./agents.ts";
 import { loadConfig } from "./config.ts";
+import { LanguageServers } from "./lsp.ts";
 import { Permissions } from "./permissions.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { AnthropicProvider } from "./provider.ts";
@@ -22,7 +24,8 @@ wecode -p "task" [options]  do one task and exit
 
 const COMMANDS = `/plan   explore and plan, edits blocked     /build  make changes
 /undo   revert the last turn's file edits   /new    start a new session
-/model  show or set the model               /exit   quit
+/model  show or set the model               /agents list helper agents
+/exit   quit
 Ctrl+C interrupts a running task.`;
 
 /** Model output and file text must not be able to move the cursor or fake an approval prompt. */
@@ -31,7 +34,10 @@ const dim = (s: string) => styleText("dim", s);
 
 function terminalUI(rl: Interface | undefined): UI {
   // In one-shot mode only the answer goes to stdout, so it can be piped.
-  const log = (s: string) => void (rl ? process.stdout : process.stderr).write(s);
+  // While a question is open, output from work running alongside waits here.
+  let held: string[] | undefined;
+  const print = (s: string) => void (rl ? process.stdout : process.stderr).write(s);
+  const log = (s: string) => void (held ? held.push(s) : print(s));
   let open: "text" | "thinking" | undefined;
   const endBlock = () => {
     if (open) (open === "text" ? process.stdout : { write: log }).write("\n");
@@ -48,22 +54,21 @@ function terminalUI(rl: Interface | undefined): UI {
       endBlock();
       log(`${styleText("cyan", `• ${name}`)} ${clean(summary).slice(0, 200)}\n`);
     },
-    toolResult(text, isError) {
+    toolResult(name, text, isError, label) {
       endBlock();
-      const lines = clean(text).split("\n");
-      const shown = lines.slice(0, 6).map((l) => `  ${l.slice(0, 160)}`).join("\n");
-      const rest = lines.length > 6 ? `\n  … ${lines.length - 6} more lines` : "";
+      const lines = clean(label ? `${label}: ${text}` : text).split("\n");
+      const max = name === "todo" ? 50 : name === "edit" || name === "write" ? 12 : 6;
+      const shown = lines.slice(0, max).map((l) => `  ${l.slice(0, 160)}`).join("\n");
+      const rest = lines.length > max ? `\n  … ${lines.length - max} more lines` : "";
       log((isError ? styleText("red", shown + rest) : dim(shown + rest)) + "\n");
     },
     notice(text) {
       endBlock();
       log(styleText("yellow", clean(text)) + "\n");
     },
-    usage(u) {
+    usage(u, agent) {
       endBlock();
-      const cached = u.cache_read_input_tokens ?? 0;
-      const input = u.input_tokens + cached + (u.cache_creation_input_tokens ?? 0);
-      log(dim(`[${input} in (${cached} cached), ${u.output_tokens} out]`) + "\n");
+      log(dim(`[${agent ? `${agent}: ` : ""}${u.input} in (${u.cached} cached), ${u.output} out]`) + "\n");
     },
     async approve(req, preview, canAlways, signal) {
       endBlock();
@@ -72,12 +77,19 @@ function terminalUI(rl: Interface | undefined): UI {
         return "no";
       }
       log(`\n${styleText("yellow", `Allow ${req.action}?`)} ${clean(req.resource)}\n${clean(preview)}\n`);
-      const always = req.action === "edit" ? "[a]ll project edits this session" : "[a]lways this exact one this session";
-      for (;;) {
-        const answer = (await rl.question(`[y]es / [n]o${canAlways ? ` / ${always}` : ""}: `, { signal })).trim().toLowerCase();
-        if (answer === "y" || answer === "yes") return "once";
-        if (answer === "n" || answer === "no") return "no";
-        if (canAlways && answer === "a") return "always";
+      const always = req.action === "edit" ? "[a]ll project edits this session" : req.action === "webfetch" ? "[a]lways this website this session" : "[a]lways this exact one this session";
+      held = [];
+      try {
+        for (;;) {
+          const answer = (await rl.question(`[y]es / [n]o${canAlways ? ` / ${always}` : ""}: `, { signal })).trim().toLowerCase();
+          if (answer === "y" || answer === "yes") return "once";
+          if (answer === "n" || answer === "no") return "no";
+          if (canAlways && answer === "a") return "always";
+        }
+      } finally {
+        const waiting = held;
+        held = undefined;
+        for (const s of waiting) print(s);
       }
     },
   };
@@ -118,12 +130,21 @@ async function main(): Promise<number> {
 
   const previous = args.continue ? await Session.latest(workspace) : undefined;
   if (args.continue && !previous) throw new Error("There is no saved session for this directory.");
-  const session = previous ?? Session.create(workspace, await buildSystemPrompt(workspace));
+  previous?.adoptTools(TOOLS_VERSION);
+  const helpers = await loadAgents(workspace);
+  const newSession = async () => {
+    const s = Session.create(workspace, await buildSystemPrompt(workspace, { helpers }));
+    s.adoptTools(TOOLS_VERSION);
+    return s;
+  };
+  const session = previous ?? (await newSession());
 
+  const lsp = new LanguageServers(workspace);
+  process.on("exit", () => lsp.stop());
   const rl = oneShot ? undefined : createInterface({ input: process.stdin, output: process.stdout });
   const ui = terminalUI(rl);
   const ctx = new ToolContext(workspace, (resource) => permissions.check({ action: "read", resource }) === "allow");
-  const agent = new Agent({ session, config, provider: new AnthropicProvider(), permissions, ctx, ui });
+  const agent = new Agent({ session, config, provider: new AnthropicProvider(), permissions, ctx, ui, helpers, lsp });
 
   let running: AbortController | undefined;
   const turn = async (prompt: string): Promise<boolean> => {
@@ -140,7 +161,9 @@ async function main(): Promise<number> {
 
   if (!rl) {
     process.once("SIGINT", () => running?.abort());
-    return (await turn(args.print!)) ? 0 : 1;
+    const finished = await turn(args.print!);
+    lsp.stop();
+    return finished ? 0 : 1;
   }
 
   rl.on("SIGINT", () => (running ? running.abort() : rl.close()));
@@ -172,12 +195,15 @@ async function main(): Promise<number> {
         break;
       }
       case "/new":
-        agent.reset(Session.create(workspace, await buildSystemPrompt(workspace)));
+        agent.reset(await newSession());
         console.log("New session.");
         break;
       case "/model":
         if (argument) config.model = argument;
         console.log(config.model);
+        break;
+      case "/agents":
+        for (const a of helpers.values()) console.log(`${clean(a.name)}: ${clean(a.description)} ${dim(`(${a.tools.join(", ")})`)}`);
         break;
       case "/help":
         console.log(COMMANDS);

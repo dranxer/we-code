@@ -48,6 +48,7 @@ export const writeTool = defineTool({
     const before = await ctx.readFresh(target);
     return {
       requests: ctx.requests("edit", target),
+      edited: target,
       preview: `${before === undefined ? "create" : "REPLACE ALL OF"} ${target.resource}\n${prefix("+", content)}`,
       async run() {
         await ctx.write(target, content);
@@ -76,6 +77,7 @@ export const editTool = defineTool({
     if (old_text === new_text) throw new Error("old_text and new_text are the same.");
     return {
       requests: ctx.requests("edit", target),
+      edited: target,
       preview: `edit ${target.resource}${count > 1 ? ` (${count} places)` : ""}\n${prefix("-", old_text)}\n${prefix("+", new_text)}`,
       async run() {
         await ctx.write(target, before.split(old_text).join(new_text));

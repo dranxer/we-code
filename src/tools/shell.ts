@@ -1,8 +1,6 @@
 import { z } from "zod";
-import { run } from "../process.ts";
+import { childEnv, run } from "../process.ts";
 import { defineTool } from "./tool.ts";
-
-const shellEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANTHROPIC_")));
 
 export const shellTool = defineTool({
   name: "shell",
@@ -16,7 +14,7 @@ export const shellTool = defineTool({
       requests: [{ action: "shell", resource: command.trim() }],
       preview: `$ ${command}`,
       async run(signal) {
-        const r = await run("/bin/bash", ["-c", command], { cwd: ctx.workspace, env: shellEnv(), signal, timeoutMs: timeout_seconds * 1000 });
+        const r = await run("/bin/bash", ["-c", command], { cwd: ctx.workspace, env: childEnv(), signal, timeoutMs: timeout_seconds * 1000 });
         const status = r.timedOut ? `Timed out after ${timeout_seconds}s` : `Exit code ${r.code}`;
         return `${status}\n${r.output || "(no output)"}`;
       },

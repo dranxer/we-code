@@ -11,6 +11,10 @@ export interface Plan {
   requests: Request[];
   /** Shown to the user when approval is needed. */
   preview: string;
+  /** Names this call when several run at once. */
+  label?: string;
+  /** The file this call changes, checked for errors afterwards. */
+  edited?: Target;
   run(signal: AbortSignal): Promise<string>;
 }
 
@@ -18,6 +22,8 @@ export interface Tool<S extends z.ZodType = z.ZodType> {
   name: string;
   description: string;
   schema: S;
+  /** Slow and independent, so neighbouring calls may run at the same time. */
+  parallel?: boolean;
   prepare(input: z.output<S>, ctx: ToolContext): Promise<Plan>;
 }
 export const defineTool = <S extends z.ZodType>(tool: Tool<S>): Tool => tool as unknown as Tool;
@@ -26,16 +32,27 @@ export interface Target { abs: string; resource: string; outside: boolean }
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+type Turn = Map<string, { before: string | undefined; after: string }>;
+
 export class ToolContext {
   readonly workspace: string;
   readonly canRead: (resource: string) => boolean;
+  /** Starts a helper agent. Unset inside helpers. */
+  delegate?: (name: string, prompt: string, signal: AbortSignal) => Promise<string>;
   private seen = new Map<string, string>();
-  private turns: Map<string, { before: string | undefined; after: string }>[] = [];
+  private turns: Turn[] = [];
 
   /** `workspace` must already be a real path. */
   constructor(workspace: string, canRead: (resource: string) => boolean) {
     this.workspace = workspace;
     this.canRead = canRead;
+  }
+
+  /** For a helper agent: shares undo history, but not which files have been read. */
+  fork(): ToolContext {
+    const copy = new ToolContext(this.workspace, this.canRead);
+    copy.turns = this.turns;
+    return copy;
   }
 
   /** Resolves symlinks, so a link inside the project cannot hide a target outside it. */
@@ -73,6 +90,10 @@ export class ToolContext {
     return text;
   }
 
+  peek(target: Target): Promise<string | undefined> {
+    return readIfExists(target.abs);
+  }
+
   /** Current text, but only if the model has seen exactly this version. */
   async readFresh(target: Target): Promise<string | undefined> {
     const text = await readIfExists(target.abs);
@@ -99,7 +120,7 @@ export class ToolContext {
   /** Reverts file tool changes from the last turn that made any. Shell changes are not tracked. */
   async undo(): Promise<{ restored: string[]; skipped: string[] }> {
     while (this.turns.at(-1)?.size === 0) this.turns.pop();
-    const turn = this.turns.pop() ?? new Map<string, { before: string | undefined; after: string }>();
+    const turn = this.turns.pop() ?? (new Map() as Turn);
     const restored: string[] = [];
     const skipped: string[] = [];
     for (const [file, { before, after }] of turn) {

@@ -4,22 +4,41 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { Message } from "./provider.ts";
 
-export interface SessionData { id: string; workspace: string; system: string; messages: Message[] }
+export interface SessionData { id: string; workspace: string; system: string; messages: Message[]; tools?: string }
 
 const directory = (workspace: string, home: string) =>
   path.join(home, ".local/share/wecode/sessions", createHash("sha256").update(workspace).digest("hex").slice(0, 16));
 
 export class Session {
   readonly data: SessionData;
-  private home: string;
-  constructor(data: SessionData, home = homedir()) {
+  private home: string | undefined;
+  /** Without a home directory the session is kept in memory only. */
+  constructor(data: SessionData, home: string | undefined) {
     this.data = data;
     this.home = home;
   }
 
-  static create(workspace: string, system: string, home?: string): Session {
+  static create(workspace: string, system: string, home = homedir()): Session {
     const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
     return new Session({ id, workspace, system, messages: [] }, home);
+  }
+
+  static temporary(workspace: string, system: string): Session {
+    return new Session({ id: "temporary", workspace, system, messages: [] }, undefined);
+  }
+
+  /**
+   * The API ties saved reasoning to the exact tool list it was written with, and rejects it
+   * after that list changes. When we-code was updated since, drop the reasoning and keep the rest.
+   */
+  adoptTools(version: string): void {
+    if (this.data.tools === version) return;
+    this.data.tools = version;
+    this.data.messages = this.data.messages.flatMap((m) => {
+      if (m.role !== "assistant" || typeof m.content === "string") return [m];
+      const content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+      return content.length ? [{ ...m, content }] : [];
+    });
   }
 
   static async latest(workspace: string, home = homedir()): Promise<Session | undefined> {
@@ -46,6 +65,7 @@ export class Session {
 
   async append(message: Message): Promise<void> {
     this.data.messages.push(message);
+    if (this.home === undefined) return;
     const dir = directory(this.data.workspace, this.home);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `${this.data.id}.json`);
